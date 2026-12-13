@@ -1,0 +1,80 @@
+{
+ "dust": [
+  {
+   "file": "dust_0.webp",
+   "cols": 8,
+   "rows": 8,
+   "frames": 63,
+   "anchor": -0.1605
+  },
+  {
+   "file": "dust_1.webp",
+   "cols": 8,
+   "rows": 8,
+   "frames": 63,
+   "anchor": -0.1605
+  }
+ ],
+ "explosion": [
+  {
+   "file": "explosion_0.webp",
+   "cols": 8,
+   "rows": 8,
+   "frames": 63,
+   "anchor": -0.2026
+  },
+  {
+   "file": "explosion_1.webp",
+   "cols": 8,
+   "rows": 8,
+   "frames": 63,
+   "anchor": -0.2026
+  },
+  {
+   "file": "explosion_2.webp",
+   "cols": 8,
+   "rows": 8,
+   "frames": 63,
+   "anchor": -0.2026
+  },
+  {
+   "file": "explosion_3.webp",
+   "cols": 8,
+   "rows": 8,
+   "frames": 63,
+   "anchor": -0.2026
+  }
+ ],
+ "smoke": [
+  {
+   "file": "smoke_0.webp",
+   "cols": 8,
+   "rows": 8,
+   "frames": 63,
+   "anchor": -0.3065
+  },
+  {
+   "file": "smoke_1.webp",
+   "cols": 8,
+   "rows": 8,
+   "frames": 63,
+   "anchor": -0.3065
+  }
+ ],
+ "fire": [
+  {
+   "file": "fire_0.webp",
+   "cols": 7,
+   "rows": 7,
+   "frames": 49,
+   "anchor": -0.4059
+  },
+  {
+   "file": "fire_1.webp",
+   "cols": 7,
+   "rows": 7,
+   "frames": 49,
+   "anchor": -0.4059
+  }
+ ]
+}

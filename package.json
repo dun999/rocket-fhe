@@ -1,0 +1,21 @@
+{
+  "name": "rocket-fhe",
+  "private": true,
+  "description": "Rocket!: a two-player artillery duel whose target strength is sealed on-chain with Zama FHE",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "setup": "npm ci --prefix contracts && npm ci --prefix app",
+    "chain": "cd contracts && npx hardhat node",
+    "dev": "cd app && npm run dev",
+    "check:contracts": "npm run lint --prefix contracts && npm test --prefix contracts",
+    "check:app": "npm run build --prefix app && npm run lint --prefix app && npm test --prefix app && cd app && npx knip --no-progress",
+    "check:proofs": "python3 tools/proofs/arith.py",
+    "check:sim": "cd app && npx tsx ../tools/sim/balance.ts",
+    "check:fast": "npm run check:contracts && npm run check:app && npm run check:proofs && npm run check:sim",
+    "check": "npm run check:fast && bash tools/e2e-local.sh",
+    "check:deployment": "cd app && npx tsx scripts/check-deployment.ts"
+  }
+}

@@ -1,0 +1,25 @@
+name: Sepolia canary
+# Daily, key-free check of the live deployment: right code at the recorded addresses, rules version,
+# and a fresh signed public decryption through Zama's relayer and key service.
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - run: npx tsx scripts/check-deployment.ts

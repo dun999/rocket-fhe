@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+# Runs the fast checks before every commit. Turn it on once per clone:
+#   git config core.hooksPath .githooks
+exec npm run --silent check:fast

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/main.tsx",
+    "src/lib/shims/relayer-sdk-node.ts",
+    "scripts/e2e.ts",
+    "scripts/relayer.ts",
+    "scripts/check-deployment.ts"
+  ],
+  "project": ["src/**/*.{ts,tsx}", "scripts/**/*.ts"],
+  "ignore": ["src/dev/**", "scripts/fhe-probe.ts"],
+  "ignoreExportsUsedInFile": true
+}

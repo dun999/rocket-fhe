@@ -1,0 +1,32 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["react", "typescript", "oxc"],
+  "rules": {
+    "react/rules-of-hooks": "error",
+    "react/only-export-components": ["warn", { "allowConstantExport": true }]
+  },
+  "overrides": [
+    {
+      "files": ["src/scene/**"],
+      // React Three Fiber code mutates three.js objects inside useFrame/useMemo by design; the React
+      // Compiler purity rules assume immutable render data, so they are off for the scene only.
+      "rules": {
+        "react/immutability": "off",
+        "react/refs": "off",
+        "react/purity": "off",
+        "react/set-state-in-effect": "off",
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/web3/*", "**/web3"],
+                "message": "The 3D scene reads game state from the store only; wallet and session code stays in web3/."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

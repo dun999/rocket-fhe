@@ -1,0 +1,11 @@
+node_modules
+.env
+*.env
+.DS_Store
+dist
+__pycache__/
+
+# Large binary sources stay out of git; the packed web copies live in app/public
+assets/
+# Mantaflow noise tile cache (written to the working directory)
+waveletNoiseTile.bin
