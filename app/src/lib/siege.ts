@@ -10,7 +10,7 @@
  * Every contract call is typed against the generated ABI, so a renamed function or a changed
  * argument list fails `tsc`, not a player's transaction.
  */
-import type { FheBackend } from "./fhe";
+import type { ClearValue, FheBackend } from "./fhe";
 import {
   type Abi,
   type Account,
@@ -72,15 +72,22 @@ export type MatchView = {
   endReason: EndReason;
   objectType: number;
   shotsFired: number;
+  /** Seat whose turn it is. */
   current: number;
+  /** Seat that fires shots 0, 2 and 4: the joiner when their coin call was right (seat 0 vs the bot). */
+  opener: number;
+  /** Counts the waits for a public result; reveal() must name the current one. */
+  relays: number;
   strikes: readonly [number, number];
+  /** The joiner's coin call, and the coin once revealed (meaningful from Active on). */
+  calledHeads: boolean;
+  coinHeads: boolean;
   truthRecorded: boolean;
   revealedDefense: number;
   defense: Hex;
   scores: readonly [Hex, Hex];
-  pending: Hex;
-  /** overshot handle (AwaitingReveal) or tie handle (Finalizing). */
-  pendingAux: Hex;
+  /** Handles the match waits to see publicly decrypted, in reveal() order (empty when not waiting). */
+  pending: readonly Hex[];
   /** Seat 1 is the game contract's FHE bot. */
   vsBot: boolean;
 };
@@ -94,6 +101,9 @@ export type ShotView = {
   revealedPower: number;
   power: Hex;
   hint: Hex;
+  /** Encrypted "destroyed" / "overshot" bits (public as soon as the shot is fired). */
+  hit: Hex;
+  over: Hex;
 };
 
 export type Truth = {
@@ -128,13 +138,16 @@ function toMatch(v: RawMatch): MatchView {
     objectType: v.objectType,
     shotsFired: v.shotsFired,
     current: v.current,
+    opener: v.opener,
+    relays: v.relays,
     strikes: [v.strikes[0], v.strikes[1]],
+    calledHeads: v.calledHeads,
+    coinHeads: v.coinHeads,
     truthRecorded: v.truthRecorded,
     revealedDefense: v.revealedDefense,
     defense: v.defense,
     scores: v.scores,
     pending: v.pending,
-    pendingAux: v.pendingAux,
     vsBot: v.vsBot,
   };
 }
@@ -149,16 +162,26 @@ function toShot(s: RawShot): ShotView {
     revealedPower: s.revealedPower,
     power: s.power,
     hint: s.hint,
+    hit: s.hit,
+    over: s.over,
   };
+}
+
+/** Shot `index` answers a destroy: the opener's shot just before it, in the same round, destroyed the target. */
+export function isReply(shots: readonly Pick<ShotView, "destroyed">[], index: number): boolean {
+  return index % 2 === 1 && Boolean(shots[index - 1]?.destroyed);
 }
 
 /** True when a revert means "someone else already relayed this step". */
 export function isAlreadyDone(err: unknown): boolean {
   if (err instanceof BaseError) {
     const revert = err.walk((e) => e instanceof ContractFunctionRevertedError);
-    if (revert instanceof ContractFunctionRevertedError) return revert.data?.errorName === "BadStatus";
+    if (revert instanceof ContractFunctionRevertedError) {
+      const name = revert.data?.errorName;
+      return name === "BadStatus" || name === "NotWaiting";
+    }
   }
-  return /BadStatus/.test(String(err));
+  return /BadStatus|NotWaiting/.test(String(err));
 }
 
 /** Contract errors that are never caused by a lagging RPC backend and shouldn't be retried. */
@@ -458,16 +481,17 @@ export class SiegeClient {
     return this.write("cancelOpen", [id], { allowSession: true });
   }
 
-  async joinMatch(id: bigint, stake?: bigint) {
+  /** Join and call the coin flip: right call → you open, wrong → the creator opens. */
+  async joinMatch(id: bigint, callHeads: boolean, stake?: bigint) {
     const s = stake ?? (await this.getMatch(id)).stake;
     if (s > 0n) await this.ensureOperator();
-    return this.write("joinMatch", [id], { allowSession: s === 0n });
+    return this.write("joinMatch", [id, callHeads], { allowSession: s === 0n });
   }
 
-  async joinMatchWithSession(id: bigint, g: SessionGrant, stake?: bigint) {
+  async joinMatchWithSession(id: bigint, callHeads: boolean, g: SessionGrant, stake?: bigint) {
     const s = stake ?? (await this.getMatch(id)).stake;
     if (s > 0n) await this.ensureOperator();
-    return this.write("joinMatchWithSession", [id, g.address, g.expiry, g.sig], { value: g.value });
+    return this.write("joinMatchWithSession", [id, callHeads, g.address, g.expiry, g.sig], { value: g.value });
   }
 
   // ───────────── play ─────────────
@@ -478,11 +502,45 @@ export class SiegeClient {
     onStep?: (step: "encrypting" | "signing" | "confirming") => void,
     onSubmitted?: (hash: Hex) => void,
   ) {
-    const signer = this.actionWallet(true);
-    const fhe = signer === this.session?.wallet ? this.session.fhe : this.fhe;
     onStep?.("encrypting");
-    const { handle, proof } = await fhe.encrypt32(this.addresses.game, signer.account.address, BigInt(power));
+    const { handle, proof } = await this.encryptShot(power);
     return this.write("fire", [id, handle, proof], { allowSession: true, onStep, onSubmitted });
+  }
+
+  private preEncrypted: { key: string; enc: Promise<{ handle: Hex; proof: Hex }> } | undefined;
+
+  /**
+   * Start encrypting a power before the player fires (while they aim, or while the rival plays):
+   * encryption plus Zama's input proof takes seconds on Sepolia, and fire() reuses the result when
+   * the power and signer still match. Each ciphertext is used once.
+   */
+  preEncrypt(power: number) {
+    if (!this.walletClient && !this.session) return;
+    const signer = this.actionWallet(true);
+    const key = `${signer.account.address}:${power}`;
+    if (this.preEncrypted?.key === key) return;
+    const fhe = signer === this.session?.wallet ? this.session.fhe : this.fhe;
+    const enc = fhe.encrypt32(this.addresses.game, signer.account.address, BigInt(power));
+    enc.catch(() => {
+      if (this.preEncrypted?.enc === enc) this.preEncrypted = undefined;
+    });
+    this.preEncrypted = { key, enc };
+  }
+
+  private async encryptShot(power: number) {
+    const signer = this.actionWallet(true);
+    const key = `${signer.account.address}:${power}`;
+    const ready = this.preEncrypted;
+    this.preEncrypted = undefined;
+    if (ready?.key === key) {
+      try {
+        return await ready.enc;
+      } catch {
+        /* fall through and encrypt again */
+      }
+    }
+    const fhe = signer === this.session?.wallet ? this.session.fhe : this.fhe;
+    return fhe.encrypt32(this.addresses.game, signer.account.address, BigInt(power));
   }
 
   async claimTimeout(id: bigint) {
@@ -519,28 +577,38 @@ export class SiegeClient {
     return { values: handles.map((h) => r.clear[h]), proof: r.proof };
   }
 
-  /** Advance whichever relay step the match is waiting on. Uses session key silently when active. */
-  async relay(m: MatchView): Promise<boolean> {
+  private pendingCache = new Map<string, ReturnType<FheBackend["publicDecrypt"]>>();
+
+  /**
+   * Zama's public decryption of what the match is waiting for. Anyone can ask for it as soon as the
+   * values are marked public, so a client can show a verdict before anyone relays it on-chain. One
+   * request per wait, shared by peeking and relaying.
+   */
+  decryptPending(m: MatchView): ReturnType<FheBackend["publicDecrypt"]> {
+    const key = `${m.id}:${m.relays}`;
+    let p = this.pendingCache.get(key);
+    if (!p) {
+      p = this.fhe.publicDecrypt([...m.pending]);
+      p.catch(() => this.pendingCache.delete(key));
+      if (this.pendingCache.size > 32) this.pendingCache.clear();
+      this.pendingCache.set(key, p);
+    }
+    return p;
+  }
+
+  /**
+   * Advance whichever public result the match is waiting on (coin flip + funding, a shot's verdict,
+   * or the points comparison): decrypt `m.pending` with Zama and hand the values + KMS proof to
+   * reveal(). Uses the session key silently when active. `onDecrypted` fires as soon as the clear
+   * values are known, before the transaction confirms, so the UI can show the verdict early.
+   */
+  async relay(m: MatchView, onDecrypted?: (values: ClearValue[]) => void): Promise<boolean> {
+    if (m.pending.length === 0) return false;
     try {
-      switch (m.status) {
-        case Status.Funding: {
-          const { values, proof } = await this.publicDecrypt([m.pending]);
-          await this.write("startMatch", [m.id, Boolean(values[0]), proof], { allowSession: true });
-          return true;
-        }
-        case Status.AwaitingReveal: {
-          const { values, proof } = await this.publicDecrypt([m.pending, m.pendingAux]);
-          await this.write("resolveShot", [m.id, Boolean(values[0]), Boolean(values[1]), proof], { allowSession: true });
-          return true;
-        }
-        case Status.Finalizing: {
-          const { values, proof } = await this.publicDecrypt([m.pending, m.pendingAux]);
-          await this.write("settle", [m.id, Boolean(values[0]), Boolean(values[1]), proof], { allowSession: true });
-          return true;
-        }
-        default:
-          return false;
-      }
+      const r = await this.decryptPending(m);
+      onDecrypted?.(m.pending.map((h) => r.clear[h] as ClearValue));
+      await this.write("reveal", [m.id, m.relays, r.abi, r.proof], { allowSession: true });
+      return true;
     } catch (err) {
       if (isAlreadyDone(err)) return false;
       throw err;

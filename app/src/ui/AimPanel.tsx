@@ -55,6 +55,21 @@ export function AimPanel() {
     if (document.activeElement !== inputRef.current) setText(fmtN(aim.power));
   }, [aim.power]);
 
+  // Encrypt the power the player settles on while they still aim, so Fire skips the wait for the
+  // encryption and Zama's input proof (seconds on Sepolia). Only the last settled value is kept.
+  const canPrepare = !!client && !!m && m.status === Status.Active && seatOf(m, account) >= 0;
+  useEffect(() => {
+    if (!canPrepare || !client) return;
+    const t = setTimeout(() => {
+      try {
+        client.preEncrypt(aim.power);
+      } catch {
+        /* no wallet yet: fire() encrypts as usual */
+      }
+    }, 700);
+    return () => clearTimeout(t);
+  }, [aim.power, canPrepare, client]);
+
   const commit = (v: number) => {
     const p = clampInt(v, POWER_MIN, POWER_CAP);
     setAim({ power: p });

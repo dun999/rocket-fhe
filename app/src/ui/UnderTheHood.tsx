@@ -34,11 +34,12 @@ const ICONS = {
 const STEPS: { title: string; body: React.ReactNode; code: string }[] = [
   {
     title: "A defense nobody knows",
-    code: "FHE.randEuint32()",
+    code: "FHE.randEuint32() · FHE.randEbool()",
     body: (
       <>
         When the match opens, the contract draws the defense <b>inside FHE</b> (10k–100k). Stored only as a ciphertext — players,
-        validators, and deployer never see it.
+        validators, and deployer never see it. A sealed coin, flipped the same way after the joiner calls heads or tails, picks
+        who opens.
       </>
     ),
   },
@@ -78,7 +79,8 @@ const STEPS: { title: string; body: React.ReactNode; code: string }[] = [
     body: (
       <>
         Only two bits per shot — <i>destroyed?</i> and <i>overshot?</i> — are threshold-decrypted by Zama's KMS and verified
-        on-chain before play continues.
+        on-chain before play continues. When both shots of a round destroy, only <i>who was closer</i> is revealed, never the
+        powers.
       </>
     ),
   },

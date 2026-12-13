@@ -2,7 +2,7 @@ import { useState } from "react";
 import { formatRusd, OBJECTS, stakeLabel, Status, TOTAL_SHOTS } from "../../lib/siege";
 import { useGame } from "../../state/store";
 import { useSiege } from "../../web3/SiegeProvider";
-import { short } from "../common";
+import { CoinCall, short } from "../common";
 import { Emblem } from "../Emblem";
 import { useLobbyLists } from "../lobbyData";
 import { useMatchActions } from "./actions";
@@ -33,6 +33,7 @@ export function ChallengesPage() {
             <span>Open Bounties</span>
             <span className="sub">{loaded ? `${open.length} WAITING` : "SYNCING…"}</span>
           </div>
+          {open.length > 0 && <CoinCall />}
           {open.length === 0 ? (
             <div className="empty-slot">
               {loaded ? "NO OPEN CHALLENGES YET — HIT PLAY TO POST THE FIRST BOUNTY." : "READING ON-CHAIN CHALLENGES…"}

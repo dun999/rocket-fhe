@@ -13,9 +13,10 @@
     "check:contracts": "npm run lint --prefix contracts && npm test --prefix contracts",
     "check:app": "npm run build --prefix app && npm run lint --prefix app && npm test --prefix app && cd app && npx knip --no-progress",
     "check:proofs": "python3 tools/proofs/arith.py",
-    "check:sim": "cd app && npx tsx ../tools/sim/balance.ts",
+    "check:sim": "cd app && npx tsx ../tools/sim/balance.ts && npx tsx ../tools/sim/fairness.ts",
     "check:fast": "npm run check:contracts && npm run check:app && npm run check:proofs && npm run check:sim",
-    "check": "npm run check:fast && bash tools/e2e-local.sh",
-    "check:deployment": "cd app && npx tsx scripts/check-deployment.ts"
+    "check": "npm run check:fast && bash tools/e2e-local.sh && npm run check:browser",
+    "check:deployment": "cd app && npx tsx scripts/check-deployment.ts",
+    "check:browser": "cd app && npx playwright test"
   }
 }

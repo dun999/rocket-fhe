@@ -100,16 +100,29 @@ function make(kind: Kind): Player {
 
 type Result = { winner: 0 | 1 | -1; destroyedAt: number };
 
-/** One match. Seat 0 shoots first. Mirrors the contract: 6 shots, destroy ends it, else sealed scores decide. */
+/**
+ * One match. Seat 0 opens. Mirrors the contract (rules v3): 6 alternating shots; when the opener
+ * destroys the target, the other player still gets the reply shot of that round, and if it destroys
+ * too the closer (lower) power wins, identical powers tie; else the sealed scores decide.
+ */
 function play(a: Kind, b: Kind): Result {
   const d = int(DEFENSE_MIN, DEFENSE_MAX);
   const players = [make(a), make(b)];
   const scores = [RULES.STARTING_SCORE, RULES.STARTING_SCORE];
+  let breach = 0; // the opener's destroying power, waiting for the reply
   for (let shot = 0; shot < RULES.TOTAL_SHOTS; shot++) {
     const seat = shot % 2;
     const p = Math.max(1, Math.min(POWER_CAP, players[seat]!.fire()));
     const r = evaluateHit(d, p);
-    if (r.destroyed) return { winner: seat as 0 | 1, destroyedAt: shot + 1 };
+    if (breach) {
+      if (!r.destroyed) return { winner: 0, destroyedAt: shot };
+      return { winner: p < breach ? 1 : p > breach ? 0 : -1, destroyedAt: shot + 1 };
+    }
+    if (r.destroyed) {
+      if (seat === 1) return { winner: 1, destroyedAt: shot + 1 };
+      breach = p;
+      continue;
+    }
     const s = scores[seat]!;
     scores[seat] = r.heavyOver ? s >> 1 : r.over ? s - (s >> 2) : s + r.decile * 10;
     players[seat]!.learn(p, r.hint, d);
@@ -151,8 +164,8 @@ const rows: [string, Kind, Kind][] = [
   ["careful vs bot", "careful", "bot"],
   ["random  vs bot", "random", "bot"],
 ];
-console.log(`${N} matches per row, seed ${SEED}; the first name shoots first`);
-console.log("(two identical players: the second never wins, so going first is a real edge; the contract picks the opener at random)\n");
+console.log(`${N} matches per row, seed ${SEED}; the first name opens (vs the bot, the human always opens)`);
+console.log("(two identical players tie every match: the reply shot cancels the opener's head start)\n");
 console.log("matchup              1st wins  2nd wins     ties  destroyed  avg shot of kill  kill on shot 1");
 const out = new Map<string, ReturnType<typeof series>>();
 for (const [label, a, b] of rows) {
@@ -172,6 +185,10 @@ const claim = (text: string, ok: boolean) => {
 const r = (k: string) => out.get(k)!;
 console.log("\nclaims");
 claim("a blind first shot rarely wins: under 10 % of matches end on shot 1", [...out.values()].every((x) => x.firstShotKill < 0.1));
+claim(
+  "the turn order alone decides nothing: two identical hint-readers never beat each other from either seat",
+  r("bisect  vs bisect").first === 0 && r("bisect  vs bisect").second === 0,
+);
 claim(
   "private hints matter: a player who reads them beats one who fires at random ≥ 75 % of the time, from either seat",
   r("bisect  vs random").first >= 0.75 && r("random  vs bisect").second >= 0.75,

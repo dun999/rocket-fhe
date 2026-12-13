@@ -19,6 +19,7 @@ export type ShotPhase =
   | "verdict"
   | "standing"
   | "overshoot"
+  | "breach" // the opener destroyed it: the target holds until the rival's reply shot
   | "destroyed"
   | "over";
 
@@ -70,6 +71,8 @@ interface State {
   arming: ArmingStep | undefined;
   hints: Record<number, Hint>;
   myPowers: Record<number, number>;
+  /** A shot's public verdict as soon as Zama decrypts it, before the reveal transaction confirms. */
+  verdicts: Record<number, { destroyed: boolean; overshot: boolean }>;
   stamp: number | undefined;
   damagedHouses: number[];
   overshootHouse: number | undefined;
@@ -82,6 +85,8 @@ interface State {
   muted: boolean;
   night: boolean;
   gfx: GfxQuality;
+  /** The player's call for the coin flip when they join a match: true = heads. */
+  coinCall: boolean;
 }
 
 interface Actions {
@@ -94,6 +99,7 @@ interface Actions {
   setAim: (p: Partial<State["aim"]>) => void;
   setNight: (night: boolean) => void;
   setGfx: (gfx: GfxQuality) => void;
+  setCoinCall: (heads: boolean) => void;
   go: (page: Page) => void;
 }
 
@@ -107,6 +113,7 @@ const initialMatchState = {
   arming: undefined,
   hints: {},
   myPowers: {},
+  verdicts: {},
   stamp: undefined,
   damagedHouses: [],
   overshootHouse: undefined,
@@ -119,6 +126,14 @@ let toastId = 0;
 
 const NIGHT_KEY = "rocket.night";
 const GFX_KEY = "rocket.gfx";
+const COIN_KEY = "rocket.coinCall";
+function loadCoinCall(): boolean {
+  try {
+    return localStorage.getItem(COIN_KEY) !== "tails";
+  } catch {
+    return true;
+  }
+}
 function loadNight(): boolean {
   try {
     return localStorage.getItem(NIGHT_KEY) === "1";
@@ -150,6 +165,7 @@ export const useGame = create<State & Actions>((set, get) => ({
   muted: false,
   night: loadNight(),
   gfx: loadGfx(),
+  coinCall: loadCoinCall(),
 
   set: (p) => set(p),
   openMatch: (id) => {
@@ -193,6 +209,14 @@ export const useGame = create<State & Actions>((set, get) => ({
     set({ gfx });
     try {
       localStorage.setItem(GFX_KEY, gfx);
+    } catch {
+      /* ignore */
+    }
+  },
+  setCoinCall: (heads) => {
+    set({ coinCall: heads });
+    try {
+      localStorage.setItem(COIN_KEY, heads ? "heads" : "tails");
     } catch {
       /* ignore */
     }

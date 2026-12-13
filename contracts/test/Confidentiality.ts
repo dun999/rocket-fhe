@@ -2,6 +2,7 @@ import { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import { time } from "@nomicfoundation/hardhat-network-helpers";
 import { expect } from "chai";
 import { ethers, fhevm } from "hardhat";
+import { FhevmType } from "@fhevm/hardhat-plugin";
 import { RocketUSD, SiegeGame } from "../types";
 
 /**
@@ -15,7 +16,10 @@ import { RocketUSD, SiegeGame } from "../types";
  *   a shot's power                | the shooter (and their session key) | everyone
  *   a shot's private hint         | the shooter (and their session key) | everyone
  *   "destroyed?" / "overshot?"    | everyone, right after the shot      | everyone
+ *   the coin flip (who opens)     | everyone, at the start              | everyone
  *   "both paid?" (staked start)   | everyone                            | everyone
+ *   the lead: closer shot of a    | everyone, but it only exists once   | everyone
+ *   double destroy, or points     | the deciding shot is fired          |
  *   the bot's belief about D      | nobody (only the game computes)     | nobody
  *   the bot's own shots and hints | nobody (only the game computes)     | everyone
  */
@@ -24,7 +28,7 @@ const ACL_ABI = [
   "function isAllowed(bytes32 handle, address account) view returns (bool)",
   "function isAllowedForDecryption(bytes32 handle) view returns (bool)",
 ];
-const Status = { Funding: 2, Active: 3, AwaitingReveal: 4, Finalizing: 5, Settled: 6 } as const;
+const Status = { Funding: 2, Active: 3, AwaitingReveal: 4, Settled: 6 } as const;
 
 type Viewer = "alice" | "bob" | "carol" | "session" | "game" | "public";
 type Access = Record<Viewer, boolean>;
@@ -71,20 +75,16 @@ describe("Confidentiality: who can decrypt each hidden value, phase by phase", f
     expect(got, label).to.deep.eq(want);
   }
 
-  async function relay(handles: string[]) {
-    const r = await fhevm.publicDecrypt(handles);
-    return { values: handles.map((h) => r.clearValues[h as `0x${string}`]), proof: r.decryptionProof };
-  }
-
   async function fireAs(id: bigint, signer: HardhatEthersSigner, power: number) {
     const enc = await fhevm.createEncryptedInput(gameAddr, signer.address).add32(power).encrypt();
     await (await game.connect(signer).fire(id, enc.handles[0], enc.inputProof)).wait();
   }
 
+  /** Anyone relays the public result the match waits for. */
   async function resolve(id: bigint) {
     const m = await game.getMatch(id);
-    const { values, proof } = await relay([m.pending, m.pendingAux]);
-    await (await game.connect(carol).resolveShot(id, values[0] as boolean, values[1] as boolean, proof)).wait();
+    const r = await fhevm.publicDecrypt([...m.pending]);
+    await (await game.connect(carol).reveal(id, m.relays, r.abiEncodedClearValues, r.decryptionProof)).wait();
   }
 
   const name = (addr: string) => (addr === alice.address ? "alice" : addr === bob.address ? "bob" : "game");
@@ -94,14 +94,15 @@ describe("Confidentiality: who can decrypt each hidden value, phase by phase", f
   it("PvP: the defense and scores stay sealed from both players until the end; each shot is private to its shooter", async () => {
     await (await game.connect(alice).createMatch(1)).wait();
     const id = await game.matchCount();
-    await (await game.connect(bob).joinMatch(id)).wait();
+    await (await game.connect(bob).joinMatch(id, true)).wait();
 
-    // Funding: only the "both paid" bit is public, so anyone can start the match.
+    // Funding: only the "both paid" bit and the coin are public, so anyone can start the match.
     const funding = await game.getMatch(id);
     expect(Number(funding.status)).to.eq(Status.Funding);
-    await expectAccess("both-paid bit", funding.pending, ["game", "public"]);
-    const f = await relay([funding.pending]);
-    await (await game.connect(carol).startMatch(id, f.values[0] as boolean, f.proof)).wait();
+    expect(funding.pending).to.have.length(2);
+    await expectAccess("both-paid bit", funding.pending[0], ["game", "public"]);
+    await expectAccess("coin", funding.pending[1], ["game", "public"]);
+    await resolve(id);
 
     const live = await game.getMatch(id);
     expect(Number(live.status)).to.eq(Status.Active);
@@ -121,22 +122,16 @@ describe("Confidentiality: who can decrypt each hidden value, phase by phase", f
       const me = name(shooter.address) as Viewer;
       await expectAccess(`shot ${n + 1} power`, shot.power, [me, "game"]);
       await expectAccess(`shot ${n + 1} hint`, shot.hint, [me, "game"]);
-      await expectAccess(`shot ${n + 1} destroyed bit`, after.pending, ["game", "public"]);
-      await expectAccess(`shot ${n + 1} overshot bit`, after.pendingAux, ["game", "public"]);
+      // only the last shot carries the lead ("who has more points?"), never the scores themselves
+      expect(after.pending).to.deep.eq(n < 5 ? [shot.hit, shot.over] : [shot.hit, shot.over, after.pending[2]]);
+      await expectAccess(`shot ${n + 1} destroyed bit`, shot.hit, ["game", "public"]);
+      await expectAccess(`shot ${n + 1} overshot bit`, shot.over, ["game", "public"]);
+      if (n === 5) await expectAccess("points lead", after.pending[2], ["game", "public"]);
       // the scores were just recomputed: the new handles are just as sealed
       await expectAccess(`score 0 after shot ${n + 1}`, after.scores[0], ["game"]);
       await expectAccess(`score 1 after shot ${n + 1}`, after.scores[1], ["game"]);
       await resolve(id);
     }
-
-    // Finalizing: only "who leads?" and "is it a tie?" become public, never the scores themselves.
-    const fin = await game.getMatch(id);
-    expect(Number(fin.status)).to.eq(Status.Finalizing);
-    await expectAccess("player-0-wins bit", fin.pending, ["game", "public"]);
-    await expectAccess("tie bit", fin.pendingAux, ["game", "public"]);
-    await expectAccess("score 0 (finalizing)", fin.scores[0], ["game"]);
-    const s = await relay([fin.pending, fin.pendingAux]);
-    await (await game.connect(carol).settle(id, s.values[0] as boolean, s.values[1] as boolean, s.proof)).wait();
 
     // Settled: everything is revealed, so anyone can re-check the match.
     const done = await game.getMatch(id);
@@ -150,6 +145,37 @@ describe("Confidentiality: who can decrypt each hidden value, phase by phase", f
       await expectAccess(`shot ${i + 1} power (settled)`, sh.power, [me, "game", "public"]);
       await expectAccess(`shot ${i + 1} hint (settled)`, sh.hint, [me, "game", "public"]);
     }
+  });
+
+  it("an opener's destroy: both powers stay sealed through the reply; only who was closer becomes public", async () => {
+    await (await game.connect(alice).createMatch(0)).wait();
+    const id = await game.matchCount();
+    await (await game.connect(bob).joinMatch(id, false)).wait();
+    await resolve(id);
+    const m0 = await game.getMatch(id);
+    const opener = m0.players[Number(m0.opener)] === alice.address ? alice : bob;
+    const replier = opener === alice ? bob : alice;
+    const D = await fhevm.debugger.decryptEuint(FhevmType.euint32, m0.defense);
+    await fireAs(id, opener, Number(D));
+    await resolve(id); // the opener destroyed it: the reply turn starts, nothing more is public
+    const reply = await game.getMatch(id);
+    expect(Number(reply.status)).to.eq(Status.Active);
+    expect(reply.pending).to.have.length(0);
+    const [a] = await game.getShots(id);
+    await expectAccess("opener's power during the reply", a.power, [name(opener.address) as Viewer, "game"]);
+    await expectAccess("defense during the reply", reply.defense, ["game"]);
+
+    await fireAs(id, replier, Number(D) + 1);
+    const waiting = await game.getMatch(id);
+    expect(waiting.pending).to.have.length(3);
+    await expectAccess("closer lead", waiting.pending[2], ["game", "public"]);
+    const [, b] = await game.getShots(id);
+    await expectAccess("reply power before the reveal", b.power, [name(replier.address) as Viewer, "game"]);
+    await resolve(id);
+    const done = await game.getMatch(id);
+    expect(Number(done.status)).to.eq(Status.Settled);
+    expect(done.winner).to.eq(opener.address);
+    await expectAccess("reply power (settled)", b.power, [name(replier.address) as Viewer, "game", "public"]);
   });
 
   // ───────────── session key ─────────────
@@ -170,7 +196,8 @@ describe("Confidentiality: who can decrypt each hidden value, phase by phase", f
     await (await game.connect(alice).registerSession(session.address, expiry, sig)).wait();
     await (await game.connect(session).createMatch(0)).wait(); // free match: the session key may open it
     const id = await game.matchCount();
-    await (await game.connect(bob).joinMatch(id)).wait();
+    await (await game.connect(bob).joinMatch(id, true)).wait();
+    await resolve(id);
 
     for (let n = 0; n < 2; n++) {
       const m = await game.getMatch(id);
@@ -204,8 +231,9 @@ describe("Confidentiality: who can decrypt each hidden value, phase by phase", f
     expect(botShot.shooter).to.eq(gameAddr);
     await expectAccess("bot shot power", botShot.power, ["game"]);
     await expectAccess("bot shot hint", botShot.hint, ["game"]);
-    await expectAccess("bot shot destroyed bit", m.pending, ["game", "public"]);
-    await expectAccess("bot shot overshot bit", m.pendingAux, ["game", "public"]);
+    expect(m.pending).to.deep.eq([botShot.hit, botShot.over]);
+    await expectAccess("bot shot destroyed bit", botShot.hit, ["game", "public"]);
+    await expectAccess("bot shot overshot bit", botShot.over, ["game", "public"]);
     const [lo1, hi1] = await game.botBelief(id);
     await expectAccess("bot belief lo (after learning)", lo1, ["game"]);
     await expectAccess("bot belief hi (after learning)", hi1, ["game"]);

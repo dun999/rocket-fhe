@@ -108,9 +108,14 @@ export function Target() {
   const dmg = damage.current.type === objectType ? damage.current : fresh(objectType);
   const broken = brokenState && brokenState.type === objectType ? brokenState : null;
 
-  // a finished "destroyed" match always shows rubble, even if this component remounted
+  // a finished match whose target fell always shows rubble, even if this component remounted
+  // (a destroy win, or a double destroy at identical power that ended level)
   const settledDestroyed = useGame(
-    (s) => s.screen === "match" && s.phase === "over" && s.match?.status === Status.Settled && s.match.endReason === EndReason.Destroyed,
+    (s) =>
+      s.screen === "match" &&
+      s.phase === "over" &&
+      s.match?.status === Status.Settled &&
+      (s.match.endReason === EndReason.Destroyed || s.shots.some((sh) => sh.destroyed)),
   );
   useEffect(() => {
     if (settledDestroyed && !broken) setBroken({ type: objectType, impact: new THREE.Vector3(0, 3, 0), instant: true, chunks: standing(objectType) });

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Address, Hex } from "viem";
 import { HINT_INFO, seatOf, type Hint, type MatchView, type ShotView } from "../lib/siege";
+import { useGame } from "../state/store";
 
 export const short = (a: string, n = 4) => (a ? `${a.slice(0, 2 + n)}…${a.slice(-n)}` : "");
 
@@ -69,4 +70,27 @@ export function errText(e: unknown): string {
   const m = any?.shortMessage ?? any?.details ?? any?.message ?? String(e);
   if (/User rejected|denied/i.test(m)) return "You rejected the request in your wallet.";
   return String(m).split("\n")[0].slice(0, 220);
+}
+
+/** The joiner's call for the Zama coin flip that picks who opens (remembered between matches). */
+export function CoinCall() {
+  const call = useGame((s) => s.coinCall);
+  const setCall = useGame((s) => s.setCoinCall);
+  return (
+    <div className="coin-call" role="radiogroup" aria-label="Your call for the coin flip">
+      <span title="An encrypted Zama coin decides who fires first. Call it right and you open.">Call the coin</span>
+      {([true, false] as const).map((h) => (
+        <button
+          key={String(h)}
+          type="button"
+          role="radio"
+          aria-checked={call === h}
+          className={`btn sm ${call === h ? "ink-solid" : "ghost"}`}
+          onClick={() => setCall(h)}
+        >
+          {h ? "Heads" : "Tails"}
+        </button>
+      ))}
+    </div>
+  );
 }

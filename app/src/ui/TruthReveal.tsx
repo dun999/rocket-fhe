@@ -99,12 +99,21 @@ function describe(m: MatchView, shots: ShotView[], truth: Truth | undefined, acc
   let sentence: string;
   switch (m.endReason) {
     case EndReason.Destroyed: {
-      const k = shots.findIndex((s) => s.destroyed);
+      // the winner's destroying shot; with a reply rule there can be two destroys (closer one wins)
+      const k = shots.findIndex((s) => s.destroyed && seatOf(m, s.shooter) === winnerSeat);
       const shooter = k >= 0 ? seatOf(m, shots[k].shooter) : winnerSeat;
       const nth = k >= 0 ? shots.slice(0, k + 1).filter((s) => s.shooter.toLowerCase() === shots[k].shooter.toLowerCase()).length : 0;
       const p = k >= 0 ? truth?.powers[k] : null;
       const who = shooter < 0 ? W : names[shooter as number];
-      sentence = `${who.poss} ${nth ? `${ordinal(nth)} ` : ""}rocket ${p ? `hit with ${fmtN(p)} power and ` : ""}brought the ${obj} down.`;
+      const other = shots.findIndex((s) => s.destroyed && seatOf(m, s.shooter) !== winnerSeat);
+      const q = other >= 0 ? truth?.powers[other] : null;
+      const reply = k >= 0 && k % 2 === 0 ? shots[k + 1] : undefined;
+      sentence = `${who.poss} ${nth ? `${ordinal(nth)} ` : ""}rocket ${p ? `hit with ${fmtN(p)} power and ` : ""}brought the ${obj} down`;
+      if (other >= 0)
+        sentence += `. ${L.subj === "You" ? "You" : L.subj} broke it too${q ? ` at ${fmtN(q)}` : ""}, but ${W.subj === "You" ? "yours" : W.poss.toLowerCase()} was closer to the defense.`;
+      else if (reply?.timedOut) sentence += `; ${L.subj === "You" ? "you" : L.obj} let the reply shot time out.`;
+      else if (reply) sentence += `; ${L.poss.toLowerCase()} reply shot didn't.`;
+      else sentence += ".";
       break;
     }
     case EndReason.Points: {
@@ -114,9 +123,15 @@ function describe(m: MatchView, shots: ShotView[], truth: Truth | undefined, acc
         : `${lead} ${W.subj} ${W.subj === "You" ? "were" : "was"} closer overall.`;
       break;
     }
-    case EndReason.Tie:
-      sentence = `The ${obj} survived all ${TOTAL_SHOTS} rockets and ${me >= 0 ? "you both" : "both sides"} scored ${truth ? truth.scores[0] : "the same"}.`;
+    case EndReason.Tie: {
+      const k = shots.findIndex((s) => s.destroyed);
+      const p = k >= 0 ? truth?.powers[k] : null;
+      sentence =
+        k >= 0
+          ? `Both rockets brought the ${obj} down with exactly the same power${p ? ` (${fmtN(p)})` : ""}, so it's a draw.`
+          : `The ${obj} survived all ${TOTAL_SHOTS} rockets and ${me >= 0 ? "you both" : "both sides"} scored ${truth ? truth.scores[0] : "the same"}.`;
       break;
+    }
     case EndReason.Forfeit:
       sentence = `${L.subj} missed two turns in a row, so ${W.subj === "You" ? "the match is yours" : `the match went to ${W.obj}`}.`;
       break;
@@ -386,7 +401,7 @@ function ShotStory({ res, truth }: { res: Result; truth: Truth }) {
           <p className="muted rs-note">
             The yellow band is the window that destroys it: 100–115% of the defense. Below it the target holds; above it the rocket flies on into the
             village.
-            {m.endReason === EndReason.Destroyed && " A destroy wins outright, so scores didn't count."}
+            {m.endReason === EndReason.Destroyed && " A destroy decides the match once the rival has had their reply shot, so scores didn't count."}
           </p>
           {closest && <p className="rs-closest">{closest}</p>}
         </div>

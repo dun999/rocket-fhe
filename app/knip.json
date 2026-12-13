@@ -5,9 +5,17 @@
     "src/lib/shims/relayer-sdk-node.ts",
     "scripts/e2e.ts",
     "scripts/relayer.ts",
-    "scripts/check-deployment.ts"
+    "scripts/check-deployment.ts",
+    "e2e/*.pw.ts"
   ],
-  "project": ["src/**/*.{ts,tsx}", "scripts/**/*.ts"],
-  "ignore": ["src/dev/**", "scripts/fhe-probe.ts"],
+  "project": [
+    "src/**/*.{ts,tsx}",
+    "scripts/**/*.ts",
+    "e2e/**/*.ts"
+  ],
+  "ignore": [
+    "src/dev/**",
+    "scripts/fhe-probe.ts"
+  ],
   "ignoreExportsUsedInFile": true
 }

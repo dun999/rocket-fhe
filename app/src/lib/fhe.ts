@@ -15,8 +15,8 @@ export interface FheBackend {
   encrypt32(contract: Address, user: Address, value: bigint): Promise<{ handle: Hex; proof: Hex }>;
   /** User decryption: requires the connected account to be on the handle's ACL. */
   userDecrypt(pairs: { handle: Hex; contract: Address }[]): Promise<Record<Hex, ClearValue>>;
-  /** Public decryption of handles marked publicly decryptable, with the KMS proof. */
-  publicDecrypt(handles: Hex[]): Promise<{ clear: Record<Hex, ClearValue>; proof: Hex }>;
+  /** Public decryption of publicly decryptable handles: the values, their ABI encoding (what the contract checks), and the KMS proof. */
+  publicDecrypt(handles: Hex[]): Promise<{ clear: Record<Hex, ClearValue>; abi: Hex; proof: Hex }>;
   /** Pre-fetch FHE keys / init WASM so the first real encryption is fast. */
   warmup?(contract: Address, user: Address): Promise<void>;
   /** Release underlying workers / providers when the wallet changes or unmounts. */
@@ -88,7 +88,7 @@ export function zamaBackend(sdk: ZamaSDK, permitContracts?: Address[]): FheBacke
     },
     async publicDecrypt(handles) {
       const r = await withAclRetry(() => sdk.decryption.decryptPublicValues(handles));
-      return { clear: r.clearValues as Record<Hex, ClearValue>, proof: r.decryptionProof };
+      return { clear: r.clearValues as Record<Hex, ClearValue>, abi: r.abiEncodedClearValues, proof: r.decryptionProof };
     },
     async warmup(contract, user) {
       // first encryption downloads the network public key + params (~20 s); later ones are fast

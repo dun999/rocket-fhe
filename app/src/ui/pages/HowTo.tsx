@@ -26,7 +26,8 @@ export function HowToPage() {
               <h3>The Destroy Window (100% – 115%)</h3>
               <p>
                 Every shot compares your <b>encrypted power</b> against the target's <b>hidden defense (D)</b> inside Zama FHE.
-                Hit between <b>100% and 115% of D</b> to shatter the target and win immediately.
+                Hit between <b>100% and 115% of D</b> to shatter the target. If you opened the round, your rival still gets one reply
+                shot; if they shatter it too, the shot <b>closer to D</b> wins.
               </p>
               <div className="window-diagram" aria-label="Power compared with hidden defense">
                 <div className="wd-bar">
@@ -63,10 +64,11 @@ export function HowToPage() {
               <div className="m-head-row">
                 <span className="m-tag">01 · Objective</span>
               </div>
-              <h3>3 Shots Each. First Kill Wins.</h3>
+              <h3>3 Shots Each. Equal Turns.</h3>
               <p>
                 Fight the <b>on-chain FHE Bot</b> free, or duel another player for free or an encrypted <b>rUSD</b> stake. Alternate
-                turns choosing secret power from <b>1,000</b> to <b>100,000</b>.
+                turns choosing secret power from <b>1,000</b> to <b>100,000</b>. An encrypted <b>Zama coin flip</b> picks who opens,
+                and a destroy only counts after the reply shot, so going first is no edge.
               </p>
             </div>
           </div>

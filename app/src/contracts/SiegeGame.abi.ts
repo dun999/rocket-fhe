@@ -88,6 +88,22 @@ export const SiegeGameAbi = [
     "type": "error"
   },
   {
+    "inputs": [
+      {
+        "internalType": "enum SiegeGame.Status",
+        "name": "status",
+        "type": "uint8"
+      },
+      {
+        "internalType": "uint8",
+        "name": "relays",
+        "type": "uint8"
+      }
+    ],
+    "name": "NotWaiting",
+    "type": "error"
+  },
+  {
     "inputs": [],
     "name": "NotYourTurn",
     "type": "error"
@@ -138,6 +154,37 @@ export const SiegeGameAbi = [
     "inputs": [],
     "name": "ZamaProtocolUnsupported",
     "type": "error"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "uint256",
+        "name": "id",
+        "type": "uint256"
+      },
+      {
+        "indexed": false,
+        "internalType": "bool",
+        "name": "heads",
+        "type": "bool"
+      },
+      {
+        "indexed": false,
+        "internalType": "bool",
+        "name": "calledHeads",
+        "type": "bool"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint8",
+        "name": "opener",
+        "type": "uint8"
+      }
+    ],
+    "name": "CoinFlipped",
+    "type": "event"
   },
   {
     "anonymous": false,
@@ -201,13 +248,7 @@ export const SiegeGameAbi = [
       {
         "indexed": false,
         "internalType": "bytes32",
-        "name": "player0WinsHandle",
-        "type": "bytes32"
-      },
-      {
-        "indexed": false,
-        "internalType": "bytes32",
-        "name": "tieHandle",
+        "name": "leadHandle",
         "type": "bytes32"
       }
     ],
@@ -231,9 +272,9 @@ export const SiegeGameAbi = [
       },
       {
         "indexed": false,
-        "internalType": "bytes32",
-        "name": "bothFundedHandle",
-        "type": "bytes32"
+        "internalType": "bool",
+        "name": "calledHeads",
+        "type": "bool"
       }
     ],
     "name": "MatchJoined",
@@ -1014,9 +1055,29 @@ export const SiegeGameAbi = [
             "type": "uint8"
           },
           {
+            "internalType": "uint8",
+            "name": "opener",
+            "type": "uint8"
+          },
+          {
+            "internalType": "uint8",
+            "name": "relays",
+            "type": "uint8"
+          },
+          {
             "internalType": "uint8[2]",
             "name": "strikes",
             "type": "uint8[2]"
+          },
+          {
+            "internalType": "bool",
+            "name": "calledHeads",
+            "type": "bool"
+          },
+          {
+            "internalType": "bool",
+            "name": "coinHeads",
+            "type": "bool"
           },
           {
             "internalType": "bool",
@@ -1039,14 +1100,9 @@ export const SiegeGameAbi = [
             "type": "bytes32[2]"
           },
           {
-            "internalType": "bytes32",
+            "internalType": "bytes32[]",
             "name": "pending",
-            "type": "bytes32"
-          },
-          {
-            "internalType": "bytes32",
-            "name": "pendingAux",
-            "type": "bytes32"
+            "type": "bytes32[]"
           },
           {
             "internalType": "bool",
@@ -1113,6 +1169,16 @@ export const SiegeGameAbi = [
             "internalType": "bytes32",
             "name": "hint",
             "type": "bytes32"
+          },
+          {
+            "internalType": "bytes32",
+            "name": "hit",
+            "type": "bytes32"
+          },
+          {
+            "internalType": "bytes32",
+            "name": "over",
+            "type": "bytes32"
           }
         ],
         "internalType": "struct SiegeGame.ShotView[]",
@@ -1129,6 +1195,11 @@ export const SiegeGameAbi = [
         "internalType": "uint256",
         "name": "id",
         "type": "uint256"
+      },
+      {
+        "internalType": "bool",
+        "name": "callHeads",
+        "type": "bool"
       }
     ],
     "name": "joinMatch",
@@ -1142,6 +1213,11 @@ export const SiegeGameAbi = [
         "internalType": "uint256",
         "name": "id",
         "type": "uint256"
+      },
+      {
+        "internalType": "bool",
+        "name": "callHeads",
+        "type": "bool"
       },
       {
         "internalType": "address",
@@ -1245,9 +1321,29 @@ export const SiegeGameAbi = [
             "type": "uint8"
           },
           {
+            "internalType": "uint8",
+            "name": "opener",
+            "type": "uint8"
+          },
+          {
+            "internalType": "uint8",
+            "name": "relays",
+            "type": "uint8"
+          },
+          {
             "internalType": "uint8[2]",
             "name": "strikes",
             "type": "uint8[2]"
+          },
+          {
+            "internalType": "bool",
+            "name": "calledHeads",
+            "type": "bool"
+          },
+          {
+            "internalType": "bool",
+            "name": "coinHeads",
+            "type": "bool"
           },
           {
             "internalType": "bool",
@@ -1270,14 +1366,9 @@ export const SiegeGameAbi = [
             "type": "bytes32[2]"
           },
           {
-            "internalType": "bytes32",
+            "internalType": "bytes32[]",
             "name": "pending",
-            "type": "bytes32"
-          },
-          {
-            "internalType": "bytes32",
-            "name": "pendingAux",
-            "type": "bytes32"
+            "type": "bytes32[]"
           },
           {
             "internalType": "bool",
@@ -1352,14 +1443,14 @@ export const SiegeGameAbi = [
         "type": "uint256"
       },
       {
-        "internalType": "bool",
-        "name": "destroyed",
-        "type": "bool"
+        "internalType": "uint8",
+        "name": "relay",
+        "type": "uint8"
       },
       {
-        "internalType": "bool",
-        "name": "overshot",
-        "type": "bool"
+        "internalType": "bytes",
+        "name": "clear",
+        "type": "bytes"
       },
       {
         "internalType": "bytes",
@@ -1367,7 +1458,7 @@ export const SiegeGameAbi = [
         "type": "bytes"
       }
     ],
-    "name": "resolveShot",
+    "name": "reveal",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"
@@ -1423,34 +1514,6 @@ export const SiegeGameAbi = [
     "type": "function"
   },
   {
-    "inputs": [
-      {
-        "internalType": "uint256",
-        "name": "id",
-        "type": "uint256"
-      },
-      {
-        "internalType": "bool",
-        "name": "player0Wins",
-        "type": "bool"
-      },
-      {
-        "internalType": "bool",
-        "name": "tie",
-        "type": "bool"
-      },
-      {
-        "internalType": "bytes",
-        "name": "proof",
-        "type": "bytes"
-      }
-    ],
-    "name": "settle",
-    "outputs": [],
-    "stateMutability": "nonpayable",
-    "type": "function"
-  },
-  {
     "inputs": [],
     "name": "stakeTiers",
     "outputs": [
@@ -1461,29 +1524,6 @@ export const SiegeGameAbi = [
       }
     ],
     "stateMutability": "view",
-    "type": "function"
-  },
-  {
-    "inputs": [
-      {
-        "internalType": "uint256",
-        "name": "id",
-        "type": "uint256"
-      },
-      {
-        "internalType": "bool",
-        "name": "bothFunded",
-        "type": "bool"
-      },
-      {
-        "internalType": "bytes",
-        "name": "proof",
-        "type": "bytes"
-      }
-    ],
-    "name": "startMatch",
-    "outputs": [],
-    "stateMutability": "nonpayable",
     "type": "function"
   },
   {

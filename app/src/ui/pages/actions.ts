@@ -54,12 +54,13 @@ export function useMatchActions() {
     run(`join${id}`, async () => {
       await firstTimeNote(stake);
       const ses = await session.prepareForMatch();
+      const call = useGame.getState().coinCall;
       if (ses) {
-        await client!.joinMatchWithSession(id, ses, stake);
+        await client!.joinMatchWithSession(id, call, ses, stake);
         await session.refresh();
         toast("success", `1-Click Play enabled · joined match #${id}.`);
       } else {
-        await client!.joinMatch(id, stake);
+        await client!.joinMatch(id, call, stake);
       }
       requestBalanceRefresh();
       openMatch(id);
@@ -76,11 +77,12 @@ export function useMatchActions() {
       const waiting = open.filter((m) => m.stake === stake).sort((a, b) => (a.id < b.id ? -1 : 1));
       for (const m of waiting) {
         try {
+          const call = useGame.getState().coinCall;
           if (ses) {
-            await client!.joinMatchWithSession(m.id, ses, stake);
+            await client!.joinMatchWithSession(m.id, call, ses, stake);
             await session.refresh();
           } else {
-            await client!.joinMatch(m.id, stake);
+            await client!.joinMatch(m.id, call, stake);
           }
           requestBalanceRefresh();
           toast("success", ses ? `1-Click Play enabled · matched into #${m.id}!` : `Matched! You joined challenge #${m.id}.`);

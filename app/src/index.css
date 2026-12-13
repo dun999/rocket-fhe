@@ -2504,3 +2504,7 @@ button.chip:focus-visible { outline: none; --rim: var(--yellow); }
     transition-duration: 0.01ms !important;
   }
 }
+
+/* the joiner's coin call (Zama coin flip picks who opens) */
+.coin-call { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.coin-call > span { margin-right: auto; }

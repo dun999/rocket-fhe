@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { HINT_INFO, OBJECTS, seatOf, SHOTS_EACH, Status, TOTAL_SHOTS, type Hint } from "../lib/siege";
+import { HINT_INFO, isReply, OBJECTS, seatOf, SHOTS_EACH, Status, TOTAL_SHOTS, type Hint } from "../lib/siege";
 import { deduce, fmtN, DEFENSE_MAX, DEFENSE_MIN } from "../lib/intel";
 import { useGame } from "../state/store";
 import { syncNow } from "../state/sync";
@@ -30,6 +30,8 @@ export function TurnBanner() {
         ? "DECRYPTING VERDICT"
         : phase === "destroyed"
           ? "DESTROYED!"
+          : phase === "breach"
+            ? "BREACHED!"
           : phase === "overshoot"
             ? "OVERSHOT!"
             : phase === "standing"
@@ -37,17 +39,35 @@ export function TurnBanner() {
               : who === "You"
                 ? "YOUR ROCKET"
                 : `${who.toUpperCase()}'S ROCKET`;
-    meta = `SHOT ${playing.index + 1} / ${TOTAL_SHOTS}`;
+    const replier = seat >= 0 ? seatLabel(m, (1 - seat) as 0 | 1, account) : "?";
+    meta =
+      phase === "breach"
+        ? `${replier === "You" ? "YOU GET" : `${replier.toUpperCase()} GETS`} ONE REPLY SHOT`
+        : `SHOT ${playing.index + 1} / ${TOTAL_SHOTS}`;
   } else if (m.status === Status.Active) {
     mine = mySeat === m.current;
     const who = seatLabel(m, m.current as 0 | 1, account);
-    title = mine ? "YOUR SHOT" : mySeat === -1 || who === "Bot" ? `${who.toUpperCase()}'S TURN` : "RIVAL'S TURN";
-    meta = `${mine ? "YOUR" : "THEIR"} SHOT ${playerShots(m.current) + 1} / ${SHOTS_EACH}`;
+    const reply = isReply(shots, m.shotsFired);
+    title = reply
+      ? mine
+        ? "YOUR REPLY SHOT"
+        : `${mySeat === -1 || who === "Bot" ? who.toUpperCase() : "RIVAL"}'S REPLY`
+      : mine
+        ? "YOUR SHOT"
+        : mySeat === -1 || who === "Bot"
+          ? `${who.toUpperCase()}'S TURN`
+          : "RIVAL'S TURN";
+    const opener = seatLabel(m, m.opener as 0 | 1, account);
+    meta = reply
+      ? "BREACHED · DESTROY IT CLOSER TO WIN"
+      : m.shotsFired === 0 && !m.vsBot
+        ? `COIN: ${m.coinHeads ? "HEADS" : "TAILS"} · ${opener === "You" ? "YOU OPEN" : `${opener.toUpperCase()} OPENS`}`
+        : `${mine ? "YOUR" : "THEIR"} SHOT ${playerShots(m.current) + 1} / ${SHOTS_EACH}`;
   } else if (m.status === Status.AwaitingReveal) {
     title = "DECRYPTING VERDICT";
-    meta = "FHE 2-BIT CHECK";
+    meta = "ZAMA PUBLIC DECRYPTION";
   } else if (m.status === Status.Finalizing) {
-    title = "COUNTING SEALED SCORES";
+    title = "COMPARING SEALED SCORES";
     meta = "ENCRYPTED COMPARISON";
   } else if (m.status === Status.Settled) {
     title = "MATCH OVER";

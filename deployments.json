@@ -1,11 +1,11 @@
 {
   "11155111": {
     "network": "sepolia",
-    "rulesVersion": 2,
+    "rulesVersion": 3,
     "SiegeGame": {
-      "address": "0xCdacf1693EB0a430125d0bf09997241891E0d82e",
-      "transactionHash": "0x68f7d485df89f9793b80887dfab3f4c68539bab4fca9d9cfeed879ecbbe29609",
-      "blockNumber": 12328269,
+      "address": "0xa67dFF9416eB68F3A1B11776e01FE0Cc7344eAC6",
+      "transactionHash": "0xa148a1b5a149a90de77396da802bf2fe6dd0dd481e0ffdb0b47b9d64161cffdc",
+      "blockNumber": 12329715,
       "args": [
         "0x952aDd10C0860D20d8FD84eAc4C98d7C9Df7A862",
         [
@@ -15,7 +15,7 @@
           "100000000"
         ]
       ],
-      "runtimeCodeHash": "0x869b5cce7f11159f49bb5933c7656323a490b2733a161c321f9748740a785dfb"
+      "runtimeCodeHash": "0x96b046a0aebd3e39c0b6202d3f630104ac0bb43cd78fef3f0e7c6e1f4f1c275d"
     },
     "RocketUSD": {
       "address": "0x952aDd10C0860D20d8FD84eAc4C98d7C9Df7A862",

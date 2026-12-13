@@ -6,7 +6,7 @@ import { useGame } from "../state/store";
 import { syncNow } from "../state/sync";
 import { useSiege } from "../web3/SiegeProvider";
 import { EXPLORER, NETWORK } from "../config";
-import { errText, Lock, seatLabel, short, useNow } from "./common";
+import { CoinCall, errText, Lock, seatLabel, short, useNow } from "./common";
 import { requestBalanceRefresh } from "./TopBar";
 
 export function VerdictOverlay() {
@@ -14,9 +14,11 @@ export function VerdictOverlay() {
   const m = useGame((s) => s.match);
   const phase = useGame((s) => s.phase);
   const playing = useGame((s) => s.playing);
+  const shots = useGame((s) => s.shots);
   if (!m || !playing) return null;
   const seat = seatOf(m, playing.shot.shooter);
   const who = seat >= 0 ? seatLabel(m, seat as 0 | 1, account) : "";
+  const replier = seat >= 0 ? seatLabel(m, (1 - seat) as 0 | 1, account) : "";
 
   let big: { text: string; cls?: string } | null = null;
   let small: { text: string; spin?: boolean } | null = null;
@@ -24,16 +26,20 @@ export function VerdictOverlay() {
     big = { text: "IMPACT" };
   } else if (phase === "verdict") {
     if (NETWORK === "sepolia") return <VerdictWait key={playing.index} />;
-    small = { text: "Decrypting 2-bit verdict (destroyed / overshot)", spin: true };
+    small = { text: "Decrypting the public verdict (destroyed / overshot)", spin: true };
   } else if (phase === "standing") {
     big = { text: "TARGET HELD" };
     small = { text: "Power was below the hidden defense" };
   } else if (phase === "overshoot") {
     big = { text: "OVERSHOT!", cls: "bad" };
     small = { text: "Village collateral · score cut by 25%–50%" };
+  } else if (phase === "breach") {
+    big = { text: "BREACHED!", cls: "win" };
+    small = { text: `${replier === "You" ? "You get" : `${replier} gets`} one reply shot · a closer destroy wins` };
   } else if (phase === "destroyed") {
     big = { text: "DESTROYED!", cls: "win" };
-    if (m.stake > 0n) small = { text: `${who === "You" ? "You take" : `${who} takes`} ${formatRusd(m.stake * 2n)} rUSD` };
+    if (playing.index % 2 === 1 && shots[playing.index - 1]?.destroyed) small = { text: "Both broke it · the shot closer to the defense wins" };
+    else if (m.stake > 0n) small = { text: `${who === "You" ? "You take" : `${who} takes`} ${formatRusd(m.stake * 2n)} rUSD` };
     else if (m.vsBot) small = { text: who === "You" ? "You beat the FHE bot!" : "Bot found the window first." };
   }
   if (!big && !small) return null;
@@ -263,6 +269,8 @@ export function WaitingRoom() {
                 </button>
               </>
             ) : (
+              <>
+              {account && <CoinCall />}
               <button
                 className="btn primary skewed big"
                 style={{ width: "100%" }}
@@ -273,11 +281,12 @@ export function WaitingRoom() {
                   setBusy(true);
                   try {
                     const ses = await session.prepareForMatch();
+                    const call = useGame.getState().coinCall;
                     if (ses) {
-                      await client.joinMatchWithSession(m.id, ses, m.stake);
+                      await client.joinMatchWithSession(m.id, call, ses, m.stake);
                       await session.refresh();
                     } else {
-                      await client.joinMatch(m.id, m.stake);
+                      await client.joinMatch(m.id, call, m.stake);
                     }
                     requestBalanceRefresh();
                     syncNow.current();
@@ -292,6 +301,7 @@ export function WaitingRoom() {
                   {!account ? (wrongChain ? "Switch Network" : "Connect Wallet") : busy ? "Joining…" : m.stake === 0n ? "Accept Free Duel ▶" : `Stake ${formatRusd(m.stake)} rUSD & Join ▶`}
                 </span>
               </button>
+              </>
             )}
           </div>
         </div>
@@ -303,11 +313,12 @@ export function WaitingRoom() {
     return (
       <div className="center">
         <div className="room">
-          <div className="room-crown">Verifying Encrypted Escrow</div>
+          <div className="room-crown">{m.stake > 0n ? "Verifying Escrow · Flipping the Coin" : "Flipping the Coin"}</div>
           <div className="room-body">
             <p>
-              Both ERC-7984 transfers are encrypted. The contract checks under FHE that each stake cleared before rolling the target's
-              secret defense.
+              {m.stake > 0n && "Both ERC-7984 transfers are encrypted; the contract checks under FHE that each stake cleared. "}A Zama
+              coin, drawn encrypted on-chain after the joiner called {m.calledHeads ? "heads" : "tails"}, decides who opens. Nobody can
+              read it until Zama's key service decrypts it, with a signature the contract checks.
             </p>
             {pendingPrompt ? (
               <button className="btn primary" onClick={pendingPrompt.retry}>
@@ -317,7 +328,7 @@ export function WaitingRoom() {
               <div className="verdict" style={{ position: "static", transform: "none" }}>
                 <div className="small">
                   <span className="spin" />
-                  Decrypting funding proof…
+                  {m.stake > 0n ? "Decrypting the escrow check and the coin…" : "Decrypting the coin…"}
                 </div>
               </div>
             )}

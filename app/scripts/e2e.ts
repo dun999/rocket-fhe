@@ -16,6 +16,9 @@
  *   E2E_RANDOM=N     local only: N matches with random powers (overshoots included), random timeouts
  *                    and a mix of PvP / bot / free / staked; every one must pass verifyMatch.
  *                    E2E_SEED picks the sequence (default 1).
+ *
+ * Every run ends with a timing table per stage (encrypt, fire tx, Zama public decryption, reveal tx),
+ * the numbers behind the README's "how long a match takes".
  */
 import { concat, createPublicClient, createWalletClient, formatEther, http, keccak256, parseEther, toHex, type Hex } from "viem";
 import { generatePrivateKey, mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
@@ -69,7 +72,9 @@ async function topUpPlayers() {
     const bal = await publicClient.getBalance({ address: a.address });
     console.log(`player ${a.address}: ${formatEther(bal)} ETH`);
     if (bal >= min) continue;
-    const hash = await funder.sendTransaction({ to: a.address, value: parseEther("0.03") });
+    // the deployer may be an EIP-7702 delegated account: nodes then allow it one transaction in flight,
+    // and a load-balanced RPC can still count the last one as pending for a few seconds
+    const hash = await retry("top-up", () => funder.sendTransaction({ to: a.address, value: parseEther("0.03") }));
     await publicClient.waitForTransactionReceipt({ hash });
     console.log(`  topped up with 0.03 ETH (${hash})`);
   }
@@ -132,6 +137,20 @@ function mulberry32(seed: number) {
 const t0 = Date.now();
 const log = (...a: unknown[]) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1).padStart(6)}s]`, ...a);
 
+/** Milliseconds per stage, collected over the whole run and printed at the end. */
+const timings = new Map<string, number[]>();
+const timed = (stage: string, ms: number) => timings.set(stage, [...(timings.get(stage) ?? []), ms]);
+function printTimings() {
+  if (timings.size === 0) return;
+  log("timings (seconds)            n    median   mean    max");
+  for (const [stage, xs] of timings) {
+    const v = [...xs].sort((a, b) => a - b);
+    const sec = (x: number) => (x / 1000).toFixed(1).padStart(6);
+    const mean = v.reduce((a, b) => a + b, 0) / v.length;
+    log(`  ${stage.padEnd(26)} ${String(v.length).padStart(2)}  ${sec(v[Math.floor(v.length / 2)]!)} ${sec(mean)} ${sec(v[v.length - 1]!)}`);
+  }
+}
+
 type Mode = { vsBot: boolean; tier: number; session: boolean; rng?: () => number };
 
 /** What the shooter does this turn: a power, or let the clock run out (random mode only). */
@@ -183,9 +202,13 @@ async function playMatch(A: SiegeClient, Bc: SiegeClient, mode: Mode) {
   } else {
     id = grant ? await A.createMatchWithSession(tier, grant, stake) : await A.createMatch(tier, stake);
     log(`Alice created match #${id} (${stakeLabel(stake)})`);
-    await Bc.joinMatch(id, stake);
-    log(stake > 0n ? "Bob joined; relaying funding proof…" : "Bob joined; free match starts at once");
+    const call = mode.rng ? mode.rng() < 0.5 : true;
+    await Bc.joinMatch(id, call, stake);
+    log(`Bob joined and called ${call ? "heads" : "tails"}; relaying the coin flip${stake > 0n ? " and the funding proof" : ""}…`);
+    const tStart = Date.now();
     m = await advance(Bc, id, (x) => x.status === Status.Active);
+    timed("join → first turn", Date.now() - tStart);
+    log(`coin: ${m.coinHeads ? "HEADS" : "TAILS"} → ${m.coinHeads === m.calledHeads ? "Bob called it and opens" : "Bob called it wrong, Alice opens"}`);
   }
   if (grant) log(`session key ${grant.address.slice(0, 10)}… registered for Alice with its signed consent`);
   log(`match live — target: ${OBJECTS[m.objectType]}, first shooter: ${name(m.players[m.current])}`);
@@ -225,8 +248,15 @@ async function playMatch(A: SiegeClient, Bc: SiegeClient, mode: Mode) {
       log(`${name(shooterAddr).padEnd(5)} let the clock run out → turn burned`);
       continue;
     }
-    await c.fire(id, move);
+    let at = Date.now();
+    const tTurn = at;
+    await fireWithRetry(c, id, move, (step) => {
+      if (step === "signing") timed("encrypt (input proof)", Date.now() - at);
+      at = Date.now();
+    });
+    timed("fire tx", Date.now() - at);
     m = await advance(c, id, settledOrNext);
+    timed("whole turn (fire → next)", Date.now() - tTurn);
     const shots = await retry("shots", async () => {
       const all = await c.getShots(id);
       if (all.length < m.shotsFired) throw new Error("stale read");
@@ -235,10 +265,13 @@ async function playMatch(A: SiegeClient, Bc: SiegeClient, mode: Mode) {
     const shot = shots[fired - 1];
     const hint = await retry("hint", () => c.myHint(shot));
     if (hint !== null) brain.learn(move, hint);
+    // like a player aiming during the rival's turn: the next shot is encrypted before it is needed
+    if (!mode.rng && fixedPower === undefined && m.status === Status.Active) c.preEncrypt(brain.nextPower());
     log(`${name(shooterAddr).padEnd(5)} fires power ${String(move).padStart(6)} → private hint: ${hint === null ? "-" : HINT_INFO[hint].label}`);
     if (vsBot && m.shotsFired > fired) log(`Bot   fires (its power and hint stay sealed${shots.length > fired && shots[fired]?.destroyed ? ") → 💥 DESTROYED" : ")"}`);
   }
 
+  if (shotsAfterBreach(await A.getShots(id))) log("the opener destroyed it; the reply shot decided the match");
   log(`settled: ${EndReasonName[m.endReason]} — winner ${m.winner === "0x0000000000000000000000000000000000000000" ? "none (tie)" : name(m.winner)}`);
   const shots = await A.getShots(id);
   const truth = await retry("truth", () => A.truth(m, shots));
@@ -271,9 +304,16 @@ async function main() {
       await playMatch(A, Bc, { vsBot: rng() < 0.4, tier: rng() < 0.5 ? 0 : 1, session: rng() < 0.3, rng });
     }
     log(`all ${n} random matches verified`);
+    printTimings();
     return;
   }
   await playMatch(A, Bc, { vsBot: process.env.E2E_MODE === "bot", tier: Number(process.env.E2E_TIER ?? 1), session: process.env.E2E_SESSION === "1" });
+  printTimings();
+}
+
+/** True when a reply shot answered the opener's destroy (rules v3). */
+function shotsAfterBreach(shots: { destroyed: boolean }[]): boolean {
+  return shots.some((s, i) => i % 2 === 0 && s.destroyed && i + 1 < shots.length);
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -291,15 +331,50 @@ async function retry<T>(label: string, fn: () => Promise<T>, tries = isLocal ? 3
   }
 }
 
+/**
+ * Fire, but don't hang forever: on Sepolia a request to Zama's relayer for the input proof can stall
+ * without an error. After a timeout, check the chain: if the shot landed, go on; otherwise fire again.
+ */
+async function fireWithRetry(c: SiegeClient, id: bigint, power: number, onStep: (s: string) => void) {
+  const limit = isLocal ? 30_000 : 150_000;
+  for (let i = 1; ; i++) {
+    const before = (await c.getMatch(id)).shotsFired;
+    const attempt = c.fire(id, power, onStep);
+    attempt.catch(() => {}); // an abandoned attempt may still fail later (e.g. NotYourTurn)
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stalled = new Promise<"stalled">((r) => (timer = setTimeout(() => r("stalled"), limit)));
+    try {
+      if ((await Promise.race([attempt, stalled])) !== "stalled") return;
+    } finally {
+      clearTimeout(timer);
+    }
+    if ((await c.getMatch(id)).shotsFired > before) return;
+    if (i >= 4) throw new Error(`fire did not go through after ${i} attempts`);
+    log(`  …fire stalled for ${limit / 1000}s (Zama relayer), retrying`);
+  }
+}
+
+const relayed = new Set<string>();
+
 /** Poll the match until `done`, relaying any pending decryption step on the way (like the app's sync loop). */
 async function advance(c: SiegeClient, id: bigint, done: (m: MatchView) => boolean): Promise<MatchView> {
   const deadline = Date.now() + (isLocal ? 30_000 : 600_000);
   while (Date.now() < deadline) {
     const m = await c.getMatch(id);
     if (done(m)) return m;
-    if (m.status === Status.Funding || m.status === Status.AwaitingReveal || m.status === Status.Finalizing) {
-      if (m.status === Status.Finalizing) log("all shots used — relaying hidden-score comparison…");
-      await c.relay(m).catch((e) => log(`  …relay not ready (${String(e?.shortMessage ?? e?.message ?? e).split("\n")[0].slice(0, 90)})`));
+    if (m.pending.length > 0) {
+      if (m.status === Status.Finalizing) log("the last turn timed out — relaying the points comparison…");
+      const key = `${m.id}:${m.relays}`;
+      try {
+        const t = Date.now();
+        await c.decryptPending(m);
+        if (!relayed.has(key)) timed("Zama public decryption", Date.now() - t);
+        const tx = Date.now();
+        if (await c.relay(m)) timed("reveal tx", Date.now() - tx);
+        relayed.add(key);
+      } catch (e: any) {
+        log(`  …relay not ready (${String(e?.shortMessage ?? e?.message ?? e).split("\n")[0].slice(0, 90)})`);
+      }
     }
     await sleep(isLocal ? 300 : 3000);
   }

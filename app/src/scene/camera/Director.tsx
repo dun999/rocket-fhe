@@ -100,15 +100,16 @@ export function Director() {
       return { key: `chase-${plan.index}`, pos: p, look, fov: 52, lambda: tf < 0.3 ? 6 : 9 };
     }
 
-    if (phase === "verdict" || phase === "standing") {
+    if (phase === "verdict" || phase === "standing" || phase === "breach") {
+      // a breach (the opener destroyed it, the reply is still to come) keeps the tight verdict framing
       orbit.current += dt * 0.11;
       const a = -0.75 + orbit.current;
-      const r = phase === "verdict" ? 31 : 37;
+      const r = phase === "standing" ? 37 : 31;
       return {
         key: "verdict",
         pos: V(TARGET.x + Math.cos(Math.PI + a) * r, 11.5 + Math.sin(t * 0.6) * 0.5, Math.sin(Math.PI + a) * r),
         look: V(TARGET.x, 4, 0),
-        fov: phase === "verdict" ? 35 : 40,
+        fov: phase === "standing" ? 40 : 35,
         lambda: 1.2,
       };
     }

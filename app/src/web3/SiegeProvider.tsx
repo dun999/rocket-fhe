@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { createPublicClient, createWalletClient, fallback, http, type Account, type Address, type Chain, type Transport, type WalletClient } from "viem";
-import { mnemonicToAccount } from "viem/accounts";
+import { createPublicClient, createWalletClient, fallback, http, type Account, type Address, type Chain, type Hex, type Transport, type WalletClient } from "viem";
+import { mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
 import { useAccount, useWalletClient } from "wagmi";
 import { ADDRESSES, CHAIN_ID, NETWORK, RPC_URL, SEPOLIA_RPCS } from "../config";
 import { zamaBackend, type FheBackend } from "../lib/fhe";
@@ -98,10 +98,22 @@ const publicClient = createPublicClient({
 
 const HARDHAT_MNEMONIC = "test test test test test test test test test test test junk"; // public test mnemonic, local only
 
+/**
+ * Dev wallets (?dev=N), so a test can play without a wallet extension: on the local chain the funded
+ * hardhat account N; on Sepolia, only on the dev server, a throwaway key the tester stored in this
+ * browser under localStorage "rocket.devKey.N" (never in the URL).
+ */
 function devIndexFromUrl(): number | undefined {
-  if (NETWORK !== "local") return undefined;
+  if (NETWORK !== "local" && !import.meta.env.DEV) return undefined;
   const v = new URLSearchParams(window.location.search).get("dev");
-  return v === null ? undefined : Math.max(1, Math.min(19, Number(v) || 1));
+  if (v === null) return undefined;
+  const index = Math.max(1, Math.min(19, Number(v) || 1));
+  return NETWORK === "local" || localStorage.getItem(`rocket.devKey.${index}`) ? index : undefined;
+}
+
+function devAccount(index: number) {
+  if (NETWORK === "local") return mnemonicToAccount(HARDHAT_MNEMONIC, { addressIndex: index });
+  return privateKeyToAccount(localStorage.getItem(`rocket.devKey.${index}`) as Hex);
 }
 
 async function makeBackend(wallet: Wallet | undefined, permitContracts?: Address[]): Promise<FheBackend> {
@@ -132,7 +144,7 @@ export function SiegeProvider({ children }: { children: ReactNode }) {
     () =>
       devIndex === undefined
         ? undefined
-        : (createWalletClient({ chain, transport: http(RPC_URL), account: mnemonicToAccount(HARDHAT_MNEMONIC, { addressIndex: devIndex }) }) as Wallet),
+        : (createWalletClient({ chain, transport: http(RPC_URL), account: devAccount(devIndex) }) as Wallet),
     [devIndex],
   );
   const { address, isConnected, chainId } = useAccount();

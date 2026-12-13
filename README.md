@@ -32,20 +32,20 @@ You get **3 shots**, and after each one only you learn how close you came. Your 
 **The rules**
 - Both players start with **100 points**. Scores stay sealed until the end, even from their owner.
 - **Short** (power below the defense): the target holds. Only you get a private hint: **Scratch** (under 50 % of the defense), **Cracked** (50–79 %) or **Crumbling** (80–99 %). Your sealed score goes up 10 points for every full 10 % of the defense you reached.
-- **Destroyed** (from 100 % to 115 % of the defense): the match ends and you win.
+- **Destroyed** (from 100 % to 115 % of the defense): you win, unless you opened the round. Then your rival still gets the **reply shot** of that round: if it misses, you win; if it destroys too, the shot closer to the defense wins (only *who* was closer is revealed, never the powers), and identical powers tie.
 - **Overshot** (above 115 %): the rocket burns a house, and everyone sees it. You lose 25 % of your sealed score, or 50 % above 150 % of the defense.
 - If nobody destroys the target in 6 shots, the higher sealed score wins. A tie refunds both players.
 - 3 minutes per turn. If you run out of time your turn is skipped; two skips in a row and you lose.
-- Who shoots first is a coin flip. Against the bot, you always open.
+- **Who opens is a coin flip made by Zama's encrypted randomness.** The player who joins calls heads or tails; nobody, not even a block producer, can see or bias the coin before it lands. Against the bot, you always open (the bot gets its reply shot).
 
 **Live on Sepolia** (Ethereum's test network). The source code of both contracts is verified on Sourcify:
 
 | Contract | Address | Source |
 |---|---|---|
-| `SiegeGame` (the game) | [`0xCdacf1693EB0a430125d0bf09997241891E0d82e`](https://sepolia.etherscan.io/address/0xCdacf1693EB0a430125d0bf09997241891E0d82e) | [verified](https://repo.sourcify.dev/11155111/0xCdacf1693EB0a430125d0bf09997241891E0d82e) |
+| `SiegeGame` (the game) | [`0xa67dFF9416eB68F3A1B11776e01FE0Cc7344eAC6`](https://sepolia.etherscan.io/address/0xa67dFF9416eB68F3A1B11776e01FE0Cc7344eAC6) | [verified](https://repo.sourcify.dev/11155111/0xa67dFF9416eB68F3A1B11776e01FE0Cc7344eAC6) |
 | `RocketUSD` (rUSD, confidential token) | [`0x952aDd10C0860D20d8FD84eAc4C98d7C9Df7A862`](https://sepolia.etherscan.io/address/0x952aDd10C0860D20d8FD84eAc4C98d7C9Df7A862) | [verified](https://repo.sourcify.dev/11155111/0x952aDd10C0860D20d8FD84eAc4C98d7C9Df7A862) |
 
-The deployment record, with transactions, blocks and code fingerprints, is in [`deployments.json`](deployments.json). After every match, anyone can press **Verify** and the app re-checks every outcome against the revealed numbers ([how](#3-after-the-match-anyone-can-check-it)).
+The deployment record, with transactions, blocks and code fingerprints, is in [`deployments.json`](deployments.json). After every match, anyone can press **Verify** and the app re-checks every outcome against the revealed numbers ([how](#4-after-the-match-anyone-can-check-it)).
 
 ## The problem, and why it must be sealed
 
@@ -65,10 +65,11 @@ The usual workarounds don't fit:
 With FHE, the contract draws the defense itself in encrypted form, compares every encrypted shot against it, and publishes only the few yes/no answers the game needs. Those answers are decrypted by Zama's key service: a group of independent operators who jointly hold the decryption key, so no single party can decrypt anything on its own. They sign each result, and the contract checks the signatures before using it, so a faked result is rejected.
 
 **What becomes public during a match**
-1. "Did both stakes arrive?" Once, at the start of a staked match.
+1. "Heads or tails?" Once, when the second player joins. For a staked match, "Did both stakes arrive?" comes with it.
 2. "Was the target destroyed?" After every shot.
 3. "Did the rocket overshoot?" After every shot. This one is public by design: the village visibly burns.
-4. "Does the first player lead?" and "Is it a tie?" Once, at the end, only if nobody destroyed the target.
+4. "Who was closer?" Only when both shots of a round destroy the target: seat 1, seat 2 or level. Never the powers.
+5. "Who leads on points?" Seat 1, seat 2 or level. Once, together with the last shot's result, only if nobody destroyed the target.
 
 Everything else stays encrypted until the match ends. Then all of it is revealed so anyone can audit the match.
 
@@ -81,7 +82,8 @@ Everything else stays encrypted until the match ends. Then all of it is revealed
 | A shot's power | the shooter (and their 1-click session key) | everyone |
 | A shot's private hint | the shooter (and their 1-click session key) | everyone |
 | "Destroyed?" / "Overshot?" | everyone, right after the shot | everyone |
-| "Both stakes arrived?" | everyone | everyone |
+| The coin flip, and "Both stakes arrived?" | everyone, once the second player joins | everyone |
+| "Who was closer?" / "Who leads on points?" | everyone, with the shot that decides it | everyone |
 | The bot's guess range for the defense | nobody | nobody |
 | The bot's own shots and hints | nobody | everyone |
 | rUSD balances and stakes | each holder only | each holder only |
@@ -108,33 +110,58 @@ sequenceDiagram
     Note over G: Only the shooter may decrypt the hint.<br/>Anyone may decrypt destroyed? and overshot?
     S->>K: Decrypt destroyed? and overshot?
     K-->>S: Two yes/no answers + signatures
-    S->>G: resolveShot(match, destroyed, overshot, signatures)
+    Note over S: Both screens play the result now,<br/>before the next transaction confirms
+    S->>G: reveal(match, answers, signatures)
     G->>G: Check the signatures, then end the match or pass the turn
     S->>K: Decrypt my hint (signed by my wallet)
     K-->>S: Scratch / Cracked / Crumbling / Overshot
 ```
 
-The contract can't divide encrypted numbers, so when a match starts it multiplies the defense by 10 %, 20 % … 100 %, 115 % and 150 %. Each shot is then a set of encrypted comparisons against those 12 thresholds. Anyone can send `resolveShot`, because it only carries signed answers. The app has the player who benefits most send it, and the other player's app takes over if they don't.
+The contract can't divide encrypted numbers, so when a match starts it multiplies the defense by 10 %, 20 % … 100 %, 115 % and 150 %. Each shot is then a set of encrypted comparisons against those 12 thresholds.
 
-### 2. A match from start to finish
+Every wait for Zama goes through one function, `reveal`. The contract keeps the list of answers it is waiting for, and a counter, so an old or replayed answer is refused. Anyone can send `reveal`, because it only carries signed answers. The app has the player who benefits most send it, and the other player's app takes over if they don't.
+
+Two things keep a turn short:
+- **The result shows before it is on-chain.** The yes/no answers are public the moment the shot lands, so every screen (spectators too) asks Zama for them at once and plays the explosion while the `reveal` transaction is still confirming.
+- **Your shot is encrypted while you aim.** Encrypting a power and getting Zama's proof for it takes seconds on Sepolia. The app does it in the background whenever you stop adjusting the power, so pressing Fire only signs and sends.
+
+### 2. Who opens, and the reply shot
+
+Turns alternate, and every result is public right away, because that is the game: if your rival's rocket fell short, you know to go higher; if it burned the village, you know to go lower. You learn from their result, never their number. That also means the opener could win before the other player has fired as many shots. Rocket! fixes that with two rules:
+
+```mermaid
+flowchart TD
+    J[The joiner calls heads or tails] --> C[The contract flips a coin<br/>with FHE.randEbool, sealed]
+    C --> R[Zama's key service decrypts it,<br/>with signatures: the caller opens<br/>if the call was right]
+    R --> A[Opener fires]
+    A -->|destroyed| B[The target is breached.<br/>The other player still gets<br/>the reply shot of this round]
+    A -->|not destroyed| N[The other player fires]
+    B -->|reply misses or times out| W1[Opener wins]
+    B -->|reply destroys too| X[The contract compares the two<br/>sealed powers: the lower one is closer]
+    X --> W2[Closer shot wins.<br/>Identical powers tie, stakes refunded]
+    N -->|destroyed| W3[That player wins at once:<br/>both had the same number of shots]
+    N -->|not destroyed| A2[Next round, up to 3.<br/>Then the higher sealed score wins]
+```
+
+Both rules are checked. Over 40,000 simulated matches between two identical players who read their own hints and aim like people do (±10 %), the opener wins **46.5 %** and the other player **46.8 %**, with 6.7 % ties. Under the plain alternating rules the opener won 62.7 % to 32.4 % ([`tools/sim/fairness.ts`](tools/sim/fairness.ts), run in CI). Two identical perfect players now tie every match ([`tools/sim/balance.ts`](tools/sim/balance.ts)). [`tools/proofs/arith.py`](tools/proofs/arith.py) proves that when both shots destroy, the lower power is always the closer one, and equal distance means equal powers.
+
+### 3. A match from start to finish
 
 ```mermaid
 stateDiagram-v2
     [*] --> Open: createMatch
-    [*] --> Active: createBotMatch
+    [*] --> Active: createBotMatch (you open)
     Open --> Cancelled: cancelOpen (creator leaves)
-    Open --> Active: joinMatch (free)
-    Open --> Funding: joinMatch (staked)
-    Funding --> Active: startMatch (both stakes arrived)
-    Funding --> Cancelled: startMatch (a stake is missing, refund)
+    Open --> Funding: joinMatch (call heads or tails)
+    Funding --> Active: reveal (the coin picks the opener)
+    Funding --> Cancelled: reveal (a stake is missing, refund)
     Active --> AwaitingReveal: fire
-    AwaitingReveal --> Active: resolveShot (not destroyed, shots left)
-    AwaitingReveal --> Settled: resolveShot (destroyed)
-    AwaitingReveal --> Finalizing: resolveShot (6th shot)
+    AwaitingReveal --> Active: reveal (next turn, or the reply after a breach)
+    AwaitingReveal --> Settled: reveal (destroyed, reply decided, or 6th shot on points)
     Active --> Active: claimTimeout (turn skipped)
+    Active --> Settled: claimTimeout (reply skipped, or 2nd skip in a row)
     Active --> Finalizing: claimTimeout (6th turn skipped)
-    Active --> Settled: claimTimeout (2nd skip in a row, forfeit)
-    Finalizing --> Settled: settle (higher score wins, tie refunds)
+    Finalizing --> Settled: reveal (higher score wins, tie refunds)
     Funding --> Cancelled: abortStuck
     AwaitingReveal --> Cancelled: abortStuck
     Finalizing --> Cancelled: abortStuck
@@ -144,14 +171,14 @@ stateDiagram-v2
 
 `Funding`, `AwaitingReveal` and `Finalizing` wait for an answer from Zama's key service. If none arrives within a day, anyone can call `abortStuck`: the match is cancelled, stakes are refunded and the hidden values are revealed.
 
-### 3. After the match, anyone can check it
+### 4. After the match, anyone can check it
 
 ```mermaid
 flowchart LR
     A[Match settled] --> B[The contract marks the defense,<br/>every power, every hint<br/>and both scores as public]
     B --> C[Anyone asks Zama's key service<br/>to decrypt them, with signatures]
     C --> D[The browser replays the rules<br/>on those numbers: verifyMatch]
-    D --> E{Do all hints, destroyed/overshot<br/>results, scores and the winner match?}
+    D --> E{Do all hints, destroyed/overshot<br/>results, the reply rule, scores<br/>and the winner match?}
     E -->|yes| F[✓ Verified]
     E -->|no| G[✗ The mismatch is shown per shot]
     C --> H[recordTruth: the contract checks the<br/>signatures and stores the defense<br/>and powers on-chain for good]
@@ -159,11 +186,11 @@ flowchart LR
 
 The check in the browser ([`verifyMatch`](app/src/lib/verify.ts)) uses the same integer math as the contract. It is tested against hand-computed matches and tampered data.
 
-### 4. The bot
+### 5. The bot
 
 The bot keeps an encrypted guess range for the defense and narrows it after each of its shots, using only its own three-level hint, exactly as a person would. It fires a little above the middle of its range, scaled by a random factor between 0.94× and 1.05×. That factor comes from Zama's encrypted randomness, so nobody can compute the bot's power from public data. Once its range is narrow enough, it fires the top of the range, which is guaranteed to destroy. Nothing it uses is ever decrypted, not even for the bot. [`tools/proofs/arith.py`](tools/proofs/arith.py) proves with the Z3 solver, for every possible input, that its range always contains the real defense and that the "guaranteed" shot always destroys.
 
-### 5. 1-click play
+### 6. 1-click play
 
 Without help, every shot needs two wallet confirmations: one to fire, one to send the result. Instead, the app creates a throwaway key in your browser that acts for your wallet:
 - **One confirmation** registers the key and gives it a little gas money (0.005 Sepolia ETH). After that, firing, sending results and reading your hints need no popups.
@@ -199,30 +226,33 @@ flowchart LR
 
 | What it does | Contract: [`SiegeGame.sol`](contracts/contracts/SiegeGame.sol) | App (TypeScript) |
 |---|---|---|
-| Draws the hidden defense from encrypted randomness and builds its 12 sealed thresholds | [`_begin`](contracts/contracts/SiegeGame.sol#L461): `FHE.randEuint32`, `FHE.rem`, `FHE.mul` | |
-| Accepts an encrypted shot and caps its power | [`fire`](contracts/contracts/SiegeGame.sol#L498): `externalEuint32`, `FHE.fromExternal`, `FHE.min` | [`encrypt32`](app/src/lib/fhe.ts#L80), [`fire`](app/src/lib/siege.ts#L475) |
-| Judges the shot without decrypting it | [`_evaluateHit`](contracts/contracts/SiegeGame.sol#L841), [`_deciles`](contracts/contracts/SiegeGame.sol#L868): `FHE.ge`, `FHE.gt`, `FHE.and`, `FHE.not` | [`evaluateHit`](app/src/lib/verify.ts#L31) (the same math in the clear, for checking) |
-| Private hint that only the shooter can read | [`_storeHint`](contracts/contracts/SiegeGame.sol#L882): `FHE.select`, `FHE.allow` | [`myShotIntel`](app/src/lib/siege.ts#L504), [`userDecrypt`](app/src/lib/fhe.ts#L84), [`deduce`](app/src/lib/intel.ts) |
-| Sealed scores: +10 per 10 % band, −25 % / −50 % on overshoot | [`_updateScore`](contracts/contracts/SiegeGame.sol#L899): `FHE.select`, `FHE.shr`, `FHE.sub` | |
-| Publishes only yes/no answers and checks Zama's signatures before acting on them | [`_shoot`](contracts/contracts/SiegeGame.sol#L513) → [`resolveShot`](contracts/contracts/SiegeGame.sol#L601); [`_advance`](contracts/contracts/SiegeGame.sol#L914) → [`settle`](contracts/contracts/SiegeGame.sol#L647); [`startMatch`](contracts/contracts/SiegeGame.sol#L445): `FHE.makePubliclyDecryptable`, `FHE.checkSignatures` | [`relay`](app/src/lib/siege.ts#L523), [`publicDecrypt`](app/src/lib/fhe.ts#L89), optional relayer daemon [`scripts/relayer.ts`](app/scripts/relayer.ts) |
-| Encrypted stakes with an encrypted "did both stakes arrive?" check | [`_joinMatch`](contracts/contracts/SiegeGame.sol#L419), [`_pull`](contracts/contracts/SiegeGame.sol#L979), [`_pay`](contracts/contracts/SiegeGame.sol#L988); [`RocketUSD.sol`](contracts/contracts/RocketUSD.sol) (ERC-7984) | [`createMatch`](app/src/lib/siege.ts#L425), [`joinMatch`](app/src/lib/siege.ts#L461) |
-| A bot that plays on encrypted data only | [`_botFire`](contracts/contracts/SiegeGame.sol#L534) (`FHE.randEuint8` jitter), [`_botLearn`](contracts/contracts/SiegeGame.sol#L550) | |
-| Reveals everything at the end and stores the truth on-chain | [`_revealAll`](contracts/contracts/SiegeGame.sol#L960), [`recordTruth`](contracts/contracts/SiegeGame.sol#L688) | [`truth`](app/src/lib/siege.ts#L550), [`recordTruth`](app/src/lib/siege.ts#L568), [`verifyMatch`](app/src/lib/verify.ts), Verify panel [`TruthReveal`](app/src/ui/TruthReveal.tsx#L157) |
-| Refund when Zama's answer never arrives | [`abortStuck`](contracts/contracts/SiegeGame.sol#L670) | [`StalledNotice`](app/src/ui/Overlays.tsx#L356) |
-| 1-click session keys with signed consent | [`registerSession`](contracts/contracts/SiegeGame.sol#L266), [`_bindSession`](contracts/contracts/SiegeGame.sol#L1006), [`_actor`](contracts/contracts/SiegeGame.sol#L1029) | [`signSessionConsent`](app/src/lib/siege.ts#L216), [`session.ts`](app/src/web3/session.ts) |
+| Draws the hidden defense from encrypted randomness and builds its 12 sealed thresholds | [`_begin`](contracts/contracts/SiegeGame.sol#L509): `FHE.randEuint32`, `FHE.rem`, `FHE.mul` | |
+| Flips the sealed coin that picks the opener, and checks both stakes arrived | [`_joinMatch`](contracts/contracts/SiegeGame.sol#L446): `FHE.randEbool`, `FHE.and`, `FHE.makePubliclyDecryptable`; [`_onFunded`](contracts/contracts/SiegeGame.sol#L492) | [`joinMatch`](app/src/lib/siege.ts#L485), [`CoinCall`](app/src/ui/common.tsx#L76) |
+| Accepts an encrypted shot and caps its power | [`fire`](contracts/contracts/SiegeGame.sol#L546): `externalEuint32`, `FHE.fromExternal`, `FHE.min` | [`encrypt32`](app/src/lib/fhe.ts#L80), [`fire`](app/src/lib/siege.ts#L499), [`preEncrypt`](app/src/lib/siege.ts#L517) |
+| Judges the shot without decrypting it | [`_evaluateHit`](contracts/contracts/SiegeGame.sol#L931), [`_deciles`](contracts/contracts/SiegeGame.sol#L958): `FHE.ge`, `FHE.gt`, `FHE.and`, `FHE.not` | [`evaluateHit`](app/src/lib/verify.ts#L58) (the same math in the clear, for checking) |
+| Private hint that only the shooter can read | [`_storeHint`](contracts/contracts/SiegeGame.sol#L972): `FHE.select`, `FHE.allow` | [`myShotIntel`](app/src/lib/siege.ts#L562), [`userDecrypt`](app/src/lib/fhe.ts#L84), [`deduce`](app/src/lib/intel.ts) |
+| Sealed scores: +10 per 10 % band, −25 % / −50 % on overshoot | [`_updateScore`](contracts/contracts/SiegeGame.sol#L989): `FHE.select`, `FHE.shr`, `FHE.sub` | |
+| The reply rule: compares two sealed powers, or the sealed scores, and publishes only who leads | [`_shoot`](contracts/contracts/SiegeGame.sol#L561), [`_isReply`](contracts/contracts/SiegeGame.sol#L583), [`_closerLead`](contracts/contracts/SiegeGame.sol#L588): `FHE.lt`; [`_pointsLead`](contracts/contracts/SiegeGame.sol#L597): `FHE.eq`, `FHE.gt`; [`_sealLead`](contracts/contracts/SiegeGame.sol#L608) | [`decide`](app/src/lib/verify.ts#L33) (the same rule in the clear) |
+| One entry point for every public answer: checks Zama's signatures and refuses stale ones | [`reveal`](contracts/contracts/SiegeGame.sol#L482): `FHE.checkSignatures`; [`_pendingHandles`](contracts/contracts/SiegeGame.sol#L1034), [`_onShot`](contracts/contracts/SiegeGame.sol#L683), [`_finish`](contracts/contracts/SiegeGame.sol#L735) | [`relay`](app/src/lib/siege.ts#L605), [`decryptPending`](app/src/lib/siege.ts#L587), [`publicDecrypt`](app/src/lib/fhe.ts#L89), early result in [`sync.ts`](app/src/state/sync.ts#L165), optional relayer daemon [`scripts/relayer.ts`](app/scripts/relayer.ts) |
+| Encrypted stakes | [`_pull`](contracts/contracts/SiegeGame.sol#L1104), [`_pay`](contracts/contracts/SiegeGame.sol#L1113); [`RocketUSD.sol`](contracts/contracts/RocketUSD.sol) (ERC-7984) | [`createMatch`](app/src/lib/siege.ts#L448), [`joinMatch`](app/src/lib/siege.ts#L485) |
+| A bot that plays on encrypted data only | [`_botFire`](contracts/contracts/SiegeGame.sol#L621) (`FHE.randEuint8` jitter), [`_botLearn`](contracts/contracts/SiegeGame.sol#L637) | |
+| Reveals everything at the end and stores the truth on-chain | [`_revealAll`](contracts/contracts/SiegeGame.sol#L1085), [`recordTruth`](contracts/contracts/SiegeGame.sol#L768) | [`truth`](app/src/lib/siege.ts#L618), [`recordTruth`](app/src/lib/siege.ts#L636), [`verifyMatch`](app/src/lib/verify.ts#L72), Verify panel [`TruthReveal`](app/src/ui/TruthReveal.tsx#L172) |
+| Refund when Zama's answer never arrives | [`abortStuck`](contracts/contracts/SiegeGame.sol#L751) | [`StalledNotice`](app/src/ui/Overlays.tsx#L367) |
+| 1-click session keys with signed consent | [`registerSession`](contracts/contracts/SiegeGame.sol#L290), [`_bindSession`](contracts/contracts/SiegeGame.sol#L1125), [`_actor`](contracts/contracts/SiegeGame.sol#L1148) | [`signSessionConsent`](app/src/lib/siege.ts#L239), [`session.ts`](app/src/web3/session.ts) |
 | Zama SDK setup on Sepolia, and the local mock | `ZamaEthereumConfig` (inherited) | [`makeBackend`](app/src/web3/SiegeProvider.tsx#L107), [`zamaBackend`](app/src/lib/fhe.ts#L64), [`mockBackend`](app/src/lib/mockFhe.ts#L11) |
 
 ### How it is tested
 
 | What | Where | Run |
 |---|---|---|
-| Rules, payouts, timeouts, session keys, forged signatures, the cost limit of every transaction (37 tests) | [`contracts/test/SiegeGame.ts`](contracts/test/SiegeGame.ts) | `npm test --prefix contracts` |
-| Who can decrypt each hidden value, at every phase of a PvP, session-key and bot match (3 tests) | [`contracts/test/Confidentiality.ts`](contracts/test/Confidentiality.ts) | (same) |
-| Random action sequences by players, an outsider and would-be session keys, forged consents included. After every action: money is conserved, nothing is left stuck, finished matches never change, matches only move along legal steps, and session bindings change only with the key's own consent | [`contracts/test/Model.ts`](contracts/test/Model.ts) | (same) |
+| Rules, the coin flip, the reply shot (closer wins, level ties, missed or skipped replies), payouts, timeouts, session keys, forged and stale signatures, the cost limit of every transaction (44 tests) | [`contracts/test/SiegeGame.ts`](contracts/test/SiegeGame.ts) | `npm test --prefix contracts` |
+| Who can decrypt each hidden value, at every phase of a PvP, session-key, bot and double-destroy match (4 tests) | [`contracts/test/Confidentiality.ts`](contracts/test/Confidentiality.ts) | (same) |
+| Random action sequences by players, an outsider and would-be session keys, forged consents included. After every action: money is conserved, nothing is left stuck, finished matches never change, matches only move along legal steps, session bindings change only with the key's own consent, the opener always matches the coin, nothing hidden becomes public mid-match, and every win by destroy or points came after equal shots | [`contracts/test/Model.ts`](contracts/test/Model.ts) | (same) |
 | Hint deductions and the match checker, with property-based tests | [`app/src/lib/*.test.ts`](app/src/lib), [`app/src/web3/session.test.ts`](app/src/web3/session.test.ts) | `npm test --prefix app` |
-| Proofs for every possible input: no overflow, the bot's range is always right, the app's deductions are exact | [`tools/proofs/arith.py`](tools/proofs/arith.py) | `npm run check:proofs` |
-| Game balance over 160,000 simulated matches | [`tools/sim/balance.ts`](tools/sim/balance.ts) | `npm run check:sim` |
-| Whole matches through the real app code on a local chain (PvP, free, bot, session keys, random matches with timeouts) | [`tools/e2e-local.sh`](tools/e2e-local.sh), [`app/scripts/e2e.ts`](app/scripts/e2e.ts) | `bash tools/e2e-local.sh` |
+| Proofs for every possible input: no overflow, the bot's range is always right, the app's deductions are exact, the closer shot is the lower power | [`tools/proofs/arith.py`](tools/proofs/arith.py) | `npm run check:proofs` |
+| Game balance over 160,000 simulated matches, and the opener's edge under four turn formats | [`tools/sim/balance.ts`](tools/sim/balance.ts), [`tools/sim/fairness.ts`](tools/sim/fairness.ts) | `npm run check:sim` |
+| Whole matches through the real app code on a local chain (PvP, free, bot, session keys, random matches with timeouts), with a timing per stage | [`tools/e2e-local.sh`](tools/e2e-local.sh), [`app/scripts/e2e.ts`](app/scripts/e2e.ts) | `bash tools/e2e-local.sh` |
+| Whole matches in a real browser through the real UI: one against the bot, and a duel between two browsers with the coin flip. Both must end on "✓ The math checks out" | [`app/e2e/play.pw.ts`](app/e2e/play.pw.ts) (Playwright) | `npm run check:browser` |
 | Whole matches on Sepolia with real encryption and signatures | [`tools/sepolia-e2e.sh`](tools/sepolia-e2e.sh) | needs a funded Sepolia key |
 | The live deployment still runs the recorded code, and Zama still decrypts (daily in CI, no keys) | [`app/scripts/check-deployment.ts`](app/scripts/check-deployment.ts) | `npm run check:deployment` |
 
@@ -230,10 +260,12 @@ FHE work per transaction, measured by the tests. Zama allows at most 20 million 
 
 | Transaction | Total | Longest chain |
 |---|---|---|
-| `startMatch` (draw the defense, build the thresholds) | 4.09 M | 1.18 M |
+| `joinMatch` (staked: pull the stake, flip the coin) | 0.71 M | 0.37 M |
+| `reveal` of the coin (draw the defense, build the thresholds) | 4.09 M | 1.18 M |
 | `fire` | 3.40 M | 1.27 M |
-| `resolveShot` when the bot fires in the same transaction | 7.23 M | 2.02 M |
-| `joinMatch` (staked) | 0.69 M | 0.37 M |
+| `fire`, the reply shot (also compares the two powers) | 3.74 M | 1.27 M |
+| `fire`, the 6th shot (also compares the two scores) | 3.67 M | 1.46 M |
+| `reveal` of a shot when the bot replies in the same transaction | 7.58 M | 2.02 M |
 
 ### Folder layout
 
@@ -248,7 +280,8 @@ FHE work per transaction, measured by the tests. Zama allows at most 20 million 
 | [`app/src/scene/`](app/src/scene), [`app/src/ui/`](app/src/ui), [`app/src/audio/`](app/src/audio) | The 3D world, the screens, and generated sound |
 | [`app/src/contracts/`](app/src/contracts) | Generated: ABIs, addresses and [`rules.ts`](app/src/contracts/rules.ts) (the game's constants, read from the deployed contract) |
 | [`app/scripts/`](app/scripts) | Headless matches, the optional relayer, the deployment check |
-| [`tools/`](tools) | Local and Sepolia test runners, proofs, the balance simulation, Blender scripts for the art |
+| [`app/e2e/`](app/e2e) | Browser tests (Playwright) that play whole matches through the UI |
+| [`tools/`](tools) | Local and Sepolia test runners, proofs, the balance and fairness simulations, Blender scripts for the art |
 
 ## Run it locally
 
@@ -272,8 +305,8 @@ Open **http://localhost:5173/?dev=5** and **http://localhost:5173/?dev=6** in tw
 The local chain always deploys to the same addresses, which are already in `app/src/contracts/addresses.json`. If you change the contracts, restart `npm run chain` and run `cd contracts && npx hardhat siege:export --network localhost` to refresh the ABIs and rules in the app.
 
 **Then**
-- `npm run check:fast` runs every check except the end-to-end matches: contract lint and tests, app types, lint, unit tests, unused-code scan, build, proofs and balance. It takes a minute or two.
-- `npm run check` also plays the end-to-end matches on a fresh local chain. Stop `npm run chain` first, because the check starts its own chain.
+- `npm run check:fast` runs every check except the end-to-end matches: contract lint and tests, app types, lint, unit tests, unused-code scan, build, proofs, balance and fairness. It takes a few minutes.
+- `npm run check` also plays the end-to-end matches on a fresh local chain, headless and then in a real browser. Stop `npm run chain` first, because the check starts its own chain. The browser part needs Chromium once: `cd app && npx playwright install chromium`.
 - Play one match headless while the chain runs: `cd app && npx tsx scripts/e2e.ts`. Add `E2E_MODE=bot`, `E2E_TIER=0` (free), `E2E_SESSION=1` (1-click key) or `E2E_RANDOM=10` (random matches).
 - Use the live Sepolia contracts: `cd app && VITE_NETWORK=sepolia npm run dev`.
 - Deploy your own copy to Sepolia: `SEPOLIA_DEPLOYER_KEY=0x… bash tools/sepolia-rollout.sh`. It needs a key with about 0.1 Sepolia ETH. The script checks the balance, deploys, publishes the source on Sourcify, updates the app, and plays three matches on Sepolia. All variables are listed in [`.env.example`](.env.example).
@@ -282,11 +315,13 @@ The local chain always deploys to the same addresses, which are already in `app/
 ## Limitations
 
 - **Testnet only.** rUSD is a test token with no value, and the contracts have not been audited.
-- **Slow turns.** A shot takes about 30–50 seconds on Sepolia: a transaction, the encrypted computation, a signed decryption, and a second transaction. The app shows each stage while you wait.
+- **Slow turns.** Measured on Sepolia in a browser: the rocket launches about 2–3 seconds after you press Fire (the power was encrypted while you aimed), its result shows about 15–20 seconds after Fire, and a whole round, your shot and your rival's, takes about 40 seconds. The coin flip adds about 30 seconds before the first shot. The app shows each stage while you wait.
+- **Zama's relayer can stall.** Now and then a request for an encryption proof or a decryption hangs without an error. The app retries, and anyone can send a pending result, but a turn can take longer than usual.
 - **Depends on Zama's services.** Results need Zama's relayer and key service. If an answer never comes, anyone can cancel the match after one day, and the stakes are refunded.
 - **The overshoot result is public by design.** Everyone sees the house burn, so everyone learns that shot went above 115 %. Your power stays sealed, so this alone doesn't reveal the defense.
-- **Going first is an edge.** In the simulation, when two players use the same strategy, the one who shoots first wins 71 % of matches and the other never wins (the rest are ties). The coin flip for who goes first, and the target's look, come from public block data (`prevrandao`), which a block producer could bias. The hidden defense and the bot's randomness come from Zama's encrypted randomness and can't be biased that way.
-- **The bot follows a fixed strategy.** In the simulation, a player who reads their hints and opens against it wins about 60 % of the time.
+- **The opener still moves first.** The reply shot removes the opener's edge in the numbers (46.5 % to 46.8 % in the simulation), but the opener still gets the first look at the target. The coin itself is Zama's encrypted randomness, so neither player nor a block producer can bias it. Only the target's look (castle, tank, …) comes from public block data, which is cosmetic.
+- **A double destroy reveals who was closer.** When both shots of a round destroy the target, everyone learns which one landed closer to the defense. The powers stay sealed until the match ends, like every other value.
+- **The bot follows a fixed strategy.** In the simulation, a player who reads their hints wins about half of their matches against it.
 - **The 1-click key lives in your browser's storage**, with a small amount of ETH. Anyone with access to that browser profile could use it until it expires, but only for your free and bot matches: it can never move stakes or receive payouts.
 - **You can't see your own score during a match.** This is on purpose (see above).
 - **Everything about a finished match becomes public for good.** That is what makes it checkable.

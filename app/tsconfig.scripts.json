@@ -20,5 +20,5 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["scripts/e2e.ts", "scripts/relayer.ts", "scripts/check-deployment.ts"]
+  "include": ["scripts/e2e.ts", "scripts/relayer.ts", "scripts/check-deployment.ts", "e2e/*.ts", "playwright.config.ts"]
 }

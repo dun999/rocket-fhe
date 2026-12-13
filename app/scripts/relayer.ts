@@ -1,7 +1,7 @@
 /**
  * Standalone permissionless KMS proof relayer for SiegeGame.
  *
- * Every public-decryption relay (`startMatch`, `resolveShot`, `settle`) verifies Zama KMS
+ * Every public-decryption relay (`reveal`: coin flip + funding, shot verdicts, points) verifies Zama KMS
  * signatures on-chain via `FHE.checkSignatures` and accepts any caller. Running this daemon
  * lets players who opt out of in-browser 1-Click Session Keys play without ever confirming
  * background relay transactions in MetaMask.
@@ -18,7 +18,7 @@ import { node } from "@zama-fhe/sdk/node";
 import addresses from "../src/contracts/addresses.json" with { type: "json" };
 import { zamaBackend } from "../src/lib/fhe";
 import { mockBackend } from "../src/lib/mockFhe";
-import { isAlreadyDone, SiegeClient, Status, StatusName } from "../src/lib/siege";
+import { isAlreadyDone, SiegeClient, StatusName } from "../src/lib/siege";
 
 const network = process.env.SIEGE_NETWORK ?? "local";
 const isLocal = network === "local";
@@ -64,8 +64,8 @@ async function main() {
     try {
       const matches = await client.recentMatches(SCAN_LIMIT);
       for (const m of matches) {
-        if (m.status !== Status.Funding && m.status !== Status.AwaitingReveal && m.status !== Status.Finalizing) continue;
-        const key = `${m.id}:${m.status}:${m.shotsFired}`;
+        if (m.pending.length === 0) continue;
+        const key = `${m.id}:${m.relays}`;
         if (inflight.has(key)) continue;
         inflight.add(key);
         console.log(`relaying match #${m.id} (${StatusName[m.status]}, shot ${m.shotsFired})…`);

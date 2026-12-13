@@ -18,8 +18,8 @@ import { useGame } from "./store";
 export const syncNow: { current: () => void } = { current: () => {} };
 
 function relayLabel(status: Status): string {
-  if (status === Status.Funding) return "Confirm stakes & start match";
-  if (status === Status.Finalizing) return "Confirm final winner reveal";
+  if (status === Status.Funding) return "Confirm coin flip & start match";
+  if (status === Status.Finalizing) return "Confirm final points reveal";
   return "Confirm shot verdict reveal";
 }
 
@@ -43,6 +43,7 @@ export function useMatchSync() {
     let pendingSync = false;
     const firstSeen = new Map<string, number>();
     const inflight = new Set<string>();
+    const peeked = new Set<string>();
     const blocked = new Set<string>();
     const timers = new Set<ReturnType<typeof setTimeout>>();
 
@@ -148,7 +149,7 @@ export function useMatchSync() {
         // Drop stale manual-retry banners once the match has moved past that step (e.g. rival/relayer finished it)
         const prompt = useGame.getState().pendingPrompt;
         if (prompt) {
-          const curRelayKey = `relay:${m.status}:${m.shotsFired}`;
+          const curRelayKey = `relay:${m.status}:${m.relays}`;
           if (prompt.key.startsWith("relay:") && (prompt.key !== curRelayKey || (m.status !== Status.Funding && m.status !== Status.AwaitingReveal && m.status !== Status.Finalizing))) {
             useGame.setState({ pendingPrompt: undefined });
           } else if (prompt.key.startsWith("intel:")) {
@@ -157,6 +158,23 @@ export function useMatchSync() {
               useGame.setState({ pendingPrompt: undefined });
             }
           }
+        }
+
+        // Peek at a fired shot's verdict as soon as Zama can decrypt it (a plain public request, no
+        // wallet), so the animation resolves before the reveal transaction lands. Spectators too.
+        const peekKey = `${m.id}:${m.relays}`;
+        if (m.status === Status.AwaitingReveal && m.pending.length >= 2 && !peeked.has(peekKey)) {
+          peeked.add(peekKey);
+          const index = m.shotsFired - 1;
+          client
+            .decryptPending(m)
+            .then((r) => {
+              if (!alive || useGame.getState().match?.id !== m.id) return;
+              const [hit, over] = [r.clear[m.pending[0]!], r.clear[m.pending[1]!]];
+              const verdicts = { ...useGame.getState().verdicts, [index]: { destroyed: Boolean(hit), overshot: Boolean(over) } };
+              useGame.setState({ verdicts });
+            })
+            .catch(() => peeked.delete(peekKey));
         }
 
         // If the browser session key is still binding (~50 ms), wait a beat rather than prompting MetaMask
@@ -223,7 +241,7 @@ function relay(
 ): boolean {
   if (m.status !== Status.Funding && m.status !== Status.AwaitingReveal && m.status !== Status.Finalizing) return false;
   if (!client.account && !client.hasSession) return false; // read-only spectators never relay
-  const key = `${m.status}:${m.shotsFired}`;
+  const key = `${m.status}:${m.relays}`;
   if (!firstSeen.has(key)) firstSeen.set(key, Date.now());
   const seat = seatOf(m, account as any);
   // vs the bot the human is the only one who can relay, so they relay every step straight away

@@ -20,7 +20,10 @@ import { WindFlags } from "./world/Wind";
 /** Advances the simulation clock, easing the time scale for smooth slow-motion. */
 function SimClock() {
   useFrame((_, delta) => {
-    const dt = Math.min(delta, 1 / 20);
+    // dev aid for the browser e2e: headless Chromium renders a few frames a second, so a test can
+    // let the clock take bigger steps (window.__simMaxDt) and keep the cinematics in real time
+    const maxDt = import.meta.env.DEV ? ((window as { __simMaxDt?: number }).__simMaxDt ?? 1 / 20) : 1 / 20;
+    const dt = Math.min(delta, maxDt);
     const target = useGame.getState().timeScale;
     simClock.scale += (target - simClock.scale) * Math.min(1, dt * (target < simClock.scale ? 14 : 3));
     simClock.dt = dt * simClock.scale;

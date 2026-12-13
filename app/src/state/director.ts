@@ -49,11 +49,17 @@ export function cancelDirector() {
   broken = false;
 }
 
-function isShotResolved(s: ReturnType<typeof useGame.getState>, index: number): boolean {
-  if (!s.match) return false;
-  if (!s.shots[index]) return false;
-  return s.match.status !== Status.AwaitingReveal || s.match.shotsFired > index + 1;
+type GameState = ReturnType<typeof useGame.getState>;
+
+/** A shot's public verdict: from the chain once revealed, or from Zama's public decryption as soon
+ *  as it is known (sync peeks at it), which is a block or more earlier. */
+function verdictOf(s: GameState, index: number): { destroyed: boolean; overshot: boolean } | undefined {
+  const shot = s.shots[index];
+  if (!s.match || !shot) return undefined;
+  if (s.match.status !== Status.AwaitingReveal || s.match.shotsFired > index + 1) return shot;
+  return s.verdicts[index];
 }
+
 
 /**
  * Optimistically ignite and launch the 3D rocket immediately while the on-chain tx, block mining,
@@ -81,6 +87,8 @@ export function launchOptimisticShot(
     revealedPower: 0,
     power: zeroHash,
     hint: zeroHash,
+    hit: zeroHash,
+    over: zeroHash,
   };
   useGame.setState({
     playing: { index, shot: syntheticShot, startedAt: performance.now(), optimistic: true },
@@ -140,9 +148,8 @@ function beginNextShot() {
     useGame.getState().toast("info", "A turn timed out and was skipped.");
     return;
   }
-  const resolved = isShotResolved(s, index);
   const plan =
-    resolved && shot.overshot
+    verdictOf(s, index)?.overshot
       ? planOvershootShot(index, s.match.objectType, pickVillageHouse(index, s.damagedHouses))
       : planShot(index, s.match.objectType);
   plan.simStart = simClock.now;
@@ -193,9 +200,9 @@ export function onRocketImpact() {
   back.y = Math.max(0, back.y);
   if (back.lengthSq() < 1e-6) back.set(-1, 0, 0);
   back.normalize();
-  const resolved = isShotResolved(s, s.playing.index);
-  const shot = s.shots[s.playing.index];
-  if (resolved && shot?.destroyed) {
+  const verdict = verdictOf(s, s.playing.index);
+  const resolved = verdict !== undefined;
+  if (verdict?.destroyed) {
     explosion(at, 1.25, "#9a9187", back);
   } else {
     impactShort(at, "#9a9187", back);
@@ -243,11 +250,21 @@ export function checkVerdict() {
   const s = useGame.getState();
   if (s.phase !== "verdict" || !s.playing || !s.match) return;
   const shot = s.shots[s.playing.index];
-  if (!isShotResolved(s, s.playing.index)) return;
+  const verdict = verdictOf(s, s.playing.index);
+  if (!verdict) return;
   stopTension();
   const at = active.plan?.impact ?? new THREE.Vector3(TARGET.x, 3, 0);
 
-  if (shot?.destroyed) {
+  if (verdict.destroyed && s.playing.index % 2 === 0) {
+    // The opener destroyed it, but the rival still has the reply shot of this round: the target
+    // is breached and holds until the reply lands (it collapses once the match is decided).
+    useGame.setState({ phase: "breach", timeScale: 0.5 });
+    bus.emit({ type: "hit", at });
+    s.shake(0.9);
+    sfx.boom(1.2);
+    later(900, () => useGame.setState({ timeScale: 1 }));
+    later(4200, finishShot);
+  } else if (verdict.destroyed) {
     useGame.setState({ phase: "destroyed", timeScale: 0.35 });
     bus.emit({ type: "destroy", at });
     broken = true;
@@ -255,7 +272,7 @@ export function checkVerdict() {
     sfx.collapse();
     later(1400, () => useGame.setState({ timeScale: 1 }));
     later(6800, finishShot);
-  } else if (shot?.overshot) {
+  } else if (verdict.overshot) {
     const houseIndex = pickVillageHouse(s.playing.index, s.damagedHouses);
     const h = HOUSES[houseIndex];
     const b = boundsOf(TARGETS[s.match.objectType % TARGETS.length], TARGET.x, TARGET.z);
@@ -308,7 +325,8 @@ function maybeGameOver() {
   if (!s.match || s.playing) return;
   if (s.match.status !== Status.Settled || s.animated < s.shots.length) return;
   if (s.phase !== "over") useGame.setState({ phase: "over" });
-  if (s.match.endReason === EndReason.Destroyed && !broken) {
+  const wrecked = s.match.endReason === EndReason.Destroyed || s.shots.some((sh) => sh.destroyed);
+  if (wrecked && s.match.endReason !== EndReason.Stalled && !broken) {
     broken = true;
     bus.emit({ type: "destroy", at: { x: TARGET.x, y: 3, z: 0 }, instant: true });
   }
@@ -346,7 +364,8 @@ export function useShotDirector() {
             if (sh.overshot) {
               const idx = pickVillageHouse(i, burned);
               if (!burned.includes(idx)) burned.push(idx);
-            } else if (!sh.destroyed) {
+            } else if (!sh.destroyed || i % 2 === 0) {
+              // a short hit, or the opener's breach (the target held for the reply)
               bus.emit({ type: "hit", at: { x: TARGET.x, y: 3, z: 0 } });
             }
           }

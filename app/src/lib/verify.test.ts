@@ -21,13 +21,16 @@ function match(endReason: EndReason, winner: Address, shotsFired: number): Match
     objectType: 0,
     shotsFired,
     current: 0,
+    opener: 0,
+    relays: 0,
     strikes: [0, 0],
+    calledHeads: false,
+    coinHeads: false,
     truthRecorded: false,
     revealedDefense: 0,
     defense: H,
     scores: [H, H],
-    pending: H,
-    pendingAux: H,
+    pending: [],
     vsBot: false,
   };
 }
@@ -45,6 +48,8 @@ function play(defense: number, shots: Played[], scores: [number, number]): { sho
       revealedPower: s.power ?? 0,
       power: H,
       hint: H,
+      hit: H,
+      over: H,
     })),
     truth: {
       defense,
@@ -87,7 +92,8 @@ describe("evaluateHit: the contract's integer rules at their exact edges (D = 50
 });
 
 describe("verifyMatch: re-checks a finished match from its revealed values", () => {
-  // D = 50,000. Alice: 20,000 = 40 % → +40 (140). Bob: 60,000 = 120 % → overshoot, −25 % (75). Alice: 50,000 → destroyed.
+  // D = 50,000. Alice opens. Alice: 20,000 = 40 % → +40 (140). Bob: 60,000 = 120 % → overshoot,
+  // −25 % (75). Alice: 50,000 → destroyed. Bob's reply: 30,000 = 60 % → +60 (135), short: Alice wins.
   const destroyGame = () =>
     play(
       50_000,
@@ -95,15 +101,66 @@ describe("verifyMatch: re-checks a finished match from its revealed values", () 
         { by: A, power: 20_000 },
         { by: B, power: 60_000, overshot: true },
         { by: A, power: 50_000, destroyed: true },
+        { by: B, power: 30_000 },
       ],
-      [140, 75],
+      [140, 135],
     );
 
-  it("accepts an honest match won by destroying the target", () => {
+  it("accepts an honest match won by destroying the target, after the rival's reply shot", () => {
     const { shots, truth } = destroyGame();
-    const r = verifyMatch(match(EndReason.Destroyed, A, 3), shots, truth);
+    const r = verifyMatch(match(EndReason.Destroyed, A, 4), shots, truth);
     expect(r.ok).toBe(true);
-    expect(r.scores.expected).toEqual([140, 75]);
+    expect(r.scores.expected).toEqual([140, 135]);
+    expect(r.shots.map((s) => s.reply)).toEqual([false, false, false, true]);
+  });
+
+  it("a double destroy goes to the shot closer to the defense; equal powers tie", () => {
+    const closer = play(
+      50_000,
+      [
+        { by: A, power: 55_000, destroyed: true },
+        { by: B, power: 50_001, destroyed: true },
+      ],
+      [100, 100],
+    );
+    expect(verifyMatch(match(EndReason.Destroyed, B, 2), closer.shots, closer.truth).ok).toBe(true);
+    expect(verifyMatch(match(EndReason.Destroyed, A, 2), closer.shots, closer.truth).ok).toBe(false);
+    const level = play(
+      50_000,
+      [
+        { by: A, power: 52_000, destroyed: true },
+        { by: B, power: 52_000, destroyed: true },
+      ],
+      [100, 100],
+    );
+    expect(verifyMatch(match(EndReason.Tie, ZERO, 2), level.shots, level.truth).ok).toBe(true);
+    expect(verifyMatch(match(EndReason.Destroyed, A, 2), level.shots, level.truth).ok).toBe(false);
+  });
+
+  it("the replier destroying first wins at once; a missed reply lets the opener's destroy stand", () => {
+    const first = play(
+      50_000,
+      [
+        { by: A, power: 20_000 },
+        { by: B, power: 57_500, destroyed: true },
+      ],
+      [140, 100],
+    );
+    expect(verifyMatch(match(EndReason.Destroyed, B, 2), first.shots, first.truth).ok).toBe(true);
+    const missed = play(
+      50_000,
+      [
+        { by: A, power: 50_000, destroyed: true },
+        { by: B, power: null },
+      ],
+      [100, 100],
+    );
+    expect(verifyMatch(match(EndReason.Destroyed, A, 2), missed.shots, missed.truth).ok).toBe(true);
+  });
+
+  it("rejects a match that ended on the opener's destroy without the reply shot", () => {
+    const { shots, truth } = play(50_000, [{ by: A, power: 50_000, destroyed: true }], [100, 100]);
+    expect(verifyMatch(match(EndReason.Destroyed, A, 1), shots, truth).ok).toBe(false);
   });
 
   it("accepts an honest match decided on points, with both overshoot penalties and a timeout", () => {
@@ -137,32 +194,32 @@ describe("verifyMatch: re-checks a finished match from its revealed values", () 
 
   it("rejects a hidden defense that would have changed any outcome", () => {
     const { shots, truth } = destroyGame();
-    // At 40,000 the first shot is 50 % (Cracked, not Scratch) and the last one overshoots instead of destroying.
-    expect(verifyMatch(match(EndReason.Destroyed, A, 3), shots, { ...truth, defense: 40_000 }).ok).toBe(false);
+    // At 40,000 the first shot is 50 % (Cracked, not Scratch) and the third overshoots instead of destroying.
+    expect(verifyMatch(match(EndReason.Destroyed, A, 4), shots, { ...truth, defense: 40_000 }).ok).toBe(false);
     // 49,000 yields exactly the same hints, bits and scores: outcomes alone can't tell them apart,
     // which is why the defense itself comes from the key service's signed reveal.
-    expect(verifyMatch(match(EndReason.Destroyed, A, 3), shots, { ...truth, defense: 49_000 }).ok).toBe(true);
+    expect(verifyMatch(match(EndReason.Destroyed, A, 4), shots, { ...truth, defense: 49_000 }).ok).toBe(true);
   });
 
   it("rejects a tampered private hint", () => {
     const { shots, truth } = destroyGame();
     truth.hints[0] = Hint.Cracked;
-    expect(verifyMatch(match(EndReason.Destroyed, A, 3), shots, truth).ok).toBe(false);
+    expect(verifyMatch(match(EndReason.Destroyed, A, 4), shots, truth).ok).toBe(false);
   });
 
   it("rejects wrong final scores", () => {
     const { shots, truth } = destroyGame();
-    expect(verifyMatch(match(EndReason.Destroyed, A, 3), shots, { ...truth, scores: [140, 100] }).ok).toBe(false);
+    expect(verifyMatch(match(EndReason.Destroyed, A, 4), shots, { ...truth, scores: [140, 100] }).ok).toBe(false);
   });
 
   it("rejects the wrong winner", () => {
     const { shots, truth } = destroyGame();
-    expect(verifyMatch(match(EndReason.Destroyed, B, 3), shots, truth).ok).toBe(false);
+    expect(verifyMatch(match(EndReason.Destroyed, B, 4), shots, truth).ok).toBe(false);
   });
 
   it("rejects a public bit that does not follow from the hidden values", () => {
     const { shots, truth } = destroyGame();
     shots[1] = { ...shots[1]!, overshot: false };
-    expect(verifyMatch(match(EndReason.Destroyed, A, 3), shots, truth).ok).toBe(false);
+    expect(verifyMatch(match(EndReason.Destroyed, A, 4), shots, truth).ok).toBe(false);
   });
 });

@@ -18,21 +18,25 @@ import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 ///
 ///  Hit rules (P = power, D = defense; all evaluated under FHE; players start with 100 pts):
 ///    P <  D               → Short:   score += 10 · floor(10·P/D), private hint (Scratch/Cracked/Crumbling)
-///    D <= P <= 1.15·D     → Destroy: target collapses, shooter wins the pot immediately
+///    D <= P <= 1.15·D     → Destroy: the shooter wins (after the reply shot, see below)
 ///    1.15·D < P <= 1.50·D → Mild overshoot into the village: -25 % score (public "overshot" bit)
 ///    P >  1.50·D          → Heavy overshoot into the village: -50 % score (same public bit)
-///  After 6 shots (3 each) without a kill, the higher encrypted score wins; a tie refunds both.
-///  Stake 0 = a free match: no token moves at all.
+///  Turns alternate over 3 rounds. A Zama coin flip (encrypted random bit, revealed with Zama's
+///  signatures) decides who opens; the joiner calls heads or tails. When the opener destroys the
+///  target, the other player still gets the reply shot of that round, so both always get the same
+///  number of tries. If both destroy it, the shot closer to D (the lower power) wins; identical
+///  powers refund both. After 6 shots without a kill, the higher encrypted score wins; a tie
+///  refunds both. Stake 0 = a free match: no token moves at all.
 contract SiegeGame is ZamaEthereumConfig, EIP712 {
     // ───────────────────────────── Types ─────────────────────────────
 
     enum Status {
         None,
         Open, // created, waiting for an opponent
-        Funding, // opponent joined, waiting for the public "both stakes arrived" proof
+        Funding, // opponent joined, waiting for the public coin flip (and "both stakes arrived") proof
         Active, // waiting for the current player to fire
-        AwaitingReveal, // a shot was fired, waiting for the public (destroyed, overshot) proof
-        Finalizing, // all shots used, waiting for the public winner proof
+        AwaitingReveal, // a shot was fired, waiting for its public (destroyed, overshot[, lead]) proof
+        Finalizing, // the last turn timed out, waiting for the public points comparison
         Settled,
         Cancelled
     }
@@ -55,6 +59,11 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
     uint8 internal constant HINT_VILLAGE = 3; // > 115 % — punched through into the village
     uint8 internal constant HINT_DESTROYED = 4;
 
+    /// @dev Values of the encrypted `lead` (euint8): who wins a double destroy, or on points.
+    uint8 internal constant LEAD_SEAT0 = 1;
+    uint8 internal constant LEAD_SEAT1 = 2;
+    uint8 internal constant LEAD_LEVEL = 3;
+
     struct Shot {
         address shooter;
         bool timedOut;
@@ -64,6 +73,8 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
         uint32 revealedPower;
         euint32 power; // encrypted (capped) power
         euint8 hint; // encrypted hint, shooter-only until the end
+        ebool hit; // encrypted "destroyed" bit, public once fired
+        ebool over; // encrypted "overshot" bit, public once fired
     }
 
     struct Match {
@@ -77,7 +88,11 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
         uint8 objectType;
         uint8 shotsFired;
         uint8 current;
+        uint8 opener; // seat that fires shots 0, 2 and 4 (won the coin flip)
+        uint8 relays; // counts the waits for a public result; reveal() must name the current one
         uint8[2] strikes; // consecutive timeouts per player
+        bool calledHeads; // the joiner's call
+        bool coinHeads; // the revealed coin
         bool truthRecorded;
         uint32 revealedDefense;
         euint32 defense;
@@ -85,8 +100,9 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
         euint16[2] scores;
         euint64[2] deposits;
         ebool[2] funded;
-        ebool pending; // bothFunded | destroyed | player0Wins (depending on status)
-        ebool pendingAux; // overshot (AwaitingReveal) | tie (Finalizing)
+        ebool bothFunded; // staked matches: both stakes arrived
+        ebool coin; // the coin flip: true = heads
+        euint8 lead; // LEAD_*: closer shot of a double destroy, or more points; public with the deciding shot
         euint32 botLo; // bot matches: the bot's encrypted belief interval for D
         euint32 botHi;
     }
@@ -99,7 +115,7 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
     // ───────────────────────────── Constants ─────────────────────────────
 
     /// @notice Version of the game rules. The app refuses to play against any other value.
-    uint16 public constant RULES_VERSION = 2;
+    uint16 public constant RULES_VERSION = 3;
     /// @notice Shots per match, 3 per player.
     uint8 public constant TOTAL_SHOTS = 6;
     /// @notice Number of cosmetic target models.
@@ -150,8 +166,14 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
     /// @notice A second player joined.
     /// @param id Match id.
     /// @param joiner The joining player (the game contract itself for a bot match).
-    /// @param bothFundedHandle Handle of the encrypted "both stakes arrived" bit (0 for free matches).
-    event MatchJoined(uint256 indexed id, address indexed joiner, bytes32 bothFundedHandle);
+    /// @param calledHeads The joiner's call for the coin flip (false for a bot match).
+    event MatchJoined(uint256 indexed id, address indexed joiner, bool calledHeads);
+    /// @notice The coin flip was revealed and verified.
+    /// @param id Match id.
+    /// @param heads The coin.
+    /// @param calledHeads The joiner's call.
+    /// @param opener Seat (0 or 1) that opens: the joiner when the call was right, else the creator.
+    event CoinFlipped(uint256 indexed id, bool heads, bool calledHeads, uint8 opener);
     /// @notice The hidden defense was drawn and play began.
     /// @param id Match id.
     /// @param firstShooter Seat (0 or 1) that fires first.
@@ -163,7 +185,8 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
     /// @param shotIndex Index of the shot about to be fired.
     /// @param deadline Time after which the turn can be burned.
     event TurnStarted(uint256 indexed id, uint8 indexed current, uint8 shotIndex, uint64 deadline);
-    /// @notice A shot was fired; its (destroyed, overshot) bits now wait for public decryption.
+    /// @notice A shot was fired; its (destroyed, overshot) bits now wait for public decryption, with
+    ///         the encrypted lead too when this shot decides the match (a reply or the last shot).
     /// @param id Match id.
     /// @param shotIndex Index of the shot.
     /// @param shooter The player who fired (the game contract for the bot).
@@ -187,11 +210,10 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
     /// @param shotIndex Index of the burned shot.
     /// @param player The player who missed the turn.
     event TimeoutClaimed(uint256 indexed id, uint8 indexed shotIndex, address indexed player);
-    /// @notice All shots are used; the winner bits now wait for public decryption.
+    /// @notice The last turn timed out; the points comparison now waits for public decryption.
     /// @param id Match id.
-    /// @param player0WinsHandle Handle of the encrypted "seat 0 has more points" bit.
-    /// @param tieHandle Handle of the encrypted "scores are equal" bit.
-    event MatchFinalizing(uint256 indexed id, bytes32 player0WinsHandle, bytes32 tieHandle);
+    /// @param leadHandle Handle of the encrypted lead (1 = seat 0 has more points, 2 = seat 1, 3 = equal).
+    event MatchFinalizing(uint256 indexed id, bytes32 leadHandle);
     /// @notice The match ended with a result.
     /// @param id Match id.
     /// @param winner The winner (zero address for a tie).
@@ -245,6 +267,8 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
     error EthTransferFailed();
     /// @notice The match is not waiting on a public result, or its relay deadline has not passed.
     error NotStalled();
+    /// @notice The match is not waiting for this public result (it was already relayed).
+    error NotWaiting(Status status, uint8 relays);
 
     /// @notice Deploy the game.
     /// @param token_ The confidential ERC-7984 stake token.
@@ -358,33 +382,37 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
         emit MatchCancelled(id, EndReason.Withdrawn);
     }
 
-    /// @notice Join an open match with the same stake. Staked matches require the player directly
-    ///         (never a session key); free matches may be joined via a session key.
+    /// @notice Join an open match with the same stake and call the coin flip that picks who opens.
+    ///         Staked matches require the player directly (never a session key); free matches may be
+    ///         joined via a session key.
     /// @param id Match id.
-    function joinMatch(uint256 id) external {
+    /// @param callHeads The joiner's call: right → the joiner opens, wrong → the creator opens.
+    function joinMatch(uint256 id, bool callHeads) external {
         Match storage m = _matches[id];
         _expect(m, Status.Open);
         if (m.stake > 0) {
             if (sessionOwner[msg.sender] != address(0)) revert BadSession();
-            _joinMatch(msg.sender, id);
+            _joinMatch(msg.sender, id, callHeads);
             return;
         }
-        _joinMatch(_actor(), id);
+        _joinMatch(_actor(), id, callHeads);
     }
 
     /// @notice Register and fund a session key and join an open match in one transaction.
     /// @param id Match id.
+    /// @param callHeads The joiner's call for the coin flip.
     /// @param session The session key's address.
     /// @param expiry When the session stops working.
     /// @param sessionSig The session key's EIP-712 consent signature.
     function joinMatchWithSession(
         uint256 id,
+        bool callHeads,
         address session,
         uint48 expiry,
         bytes calldata sessionSig
     ) external payable {
         _bindSession(msg.sender, session, expiry, sessionSig);
-        _joinMatch(msg.sender, id);
+        _joinMatch(msg.sender, id, callHeads);
         _fundSession(session);
     }
 
@@ -404,61 +432,81 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
         m.players[0] = player;
         m.players[1] = address(this);
         emit MatchCreated(id, player, 0);
-        emit MatchJoined(id, address(this), bytes32(0));
+        emit MatchJoined(id, address(this), false);
         // The bot's belief about D starts as the full public range.
         m.botLo = FHE.asEuint32(DEFENSE_MIN);
         m.botHi = FHE.asEuint32(DEFENSE_MAX);
         FHE.allowThis(m.botLo);
         FHE.allowThis(m.botHi);
-        // The human always opens against the bot. A random opener would make this transaction's gas
-        // unpredictable (the bot's first shot would ride in it only some of the time), so a wallet's
-        // gas estimate could fall short. Bot turns then always ride in resolveShot / claimTimeout.
-        _begin(id, m, true);
+        // The human always opens against the bot: no coin flip, so the match starts without waiting
+        // for a public decryption. Opening is no edge here, since the bot still gets its reply shot.
+        _begin(id, m, 0);
     }
 
-    function _joinMatch(address player, uint256 id) private {
+    function _joinMatch(address player, uint256 id, bool callHeads) private {
         Match storage m = _matches[id];
         _expect(m, Status.Open);
         if (player == m.players[0]) revert CannotJoinOwnMatch();
         m.players[1] = player;
-        if (m.stake == 0) {
-            emit MatchJoined(id, player, bytes32(0));
-            _begin(id, m, false);
-            return;
-        }
-        (m.deposits[1], m.funded[1]) = _pull(player, m.stake);
+        m.calledHeads = callHeads;
 
-        // ERC-7984 transfers never revert on insufficient balance — they move 0.
-        // So the match only starts once a public proof shows both stakes really arrived.
-        ebool both = FHE.and(m.funded[0], m.funded[1]);
-        FHE.allowThis(both);
-        FHE.makePubliclyDecryptable(both);
-        m.pending = both;
+        // The coin is drawn by the FHE coprocessor after the call is fixed, and nobody can read it
+        // before Zama's key service decrypts it publicly, so neither player can steer who opens.
+        ebool coin = FHE.randEbool();
+        FHE.allowThis(coin);
+        FHE.makePubliclyDecryptable(coin);
+        m.coin = coin;
+
+        if (m.stake > 0) {
+            (m.deposits[1], m.funded[1]) = _pull(player, m.stake);
+            // ERC-7984 transfers never revert on insufficient balance — they move 0.
+            // So the match only starts once a public proof shows both stakes really arrived.
+            ebool both = FHE.and(m.funded[0], m.funded[1]);
+            FHE.allowThis(both);
+            FHE.makePubliclyDecryptable(both);
+            m.bothFunded = both;
+        }
         _awaitRelay(m, Status.Funding);
-        emit MatchJoined(id, player, FHE.toBytes32(both));
+        emit MatchJoined(id, player, callHeads);
     }
 
-    /// @notice Anyone relays the public decryption of "both funded". Starts or cancels the match.
+    /// @notice Anyone relays the public decryption the match is waiting for, with Zama's signatures:
+    ///           Funding        → ("both stakes arrived" if staked, coin)
+    ///           AwaitingReveal → (destroyed, overshot[, lead]) of the last shot
+    ///           Finalizing     → (lead)
+    ///         The list of handles is `getMatch(id).pending`, in this order.
     /// @param id Match id.
-    /// @param bothFunded The decrypted "both stakes arrived" bit.
-    /// @param proof Zama's decryption signatures for it.
-    function startMatch(uint256 id, bool bothFunded, bytes calldata proof) external {
+    /// @param relay The wait being answered: `getMatch(id).relays`. A stale relay reverts NotWaiting.
+    /// @param clear The ABI-encoded clear values, as Zama's public decryption returns them.
+    /// @param proof Zama's decryption signatures for them.
+    function reveal(uint256 id, uint8 relay, bytes calldata clear, bytes calldata proof) external {
         Match storage m = _matches[id];
-        _expect(m, Status.Funding);
-        _verify1(m.pending, abi.encode(bothFunded), proof);
+        Status st = m.status;
+        if (!_waiting(st) || m.relays != relay) revert NotWaiting(st, m.relays);
+        FHE.checkSignatures(_pendingHandles(id, m), clear, proof);
+        if (st == Status.Funding) _onFunded(id, m, clear);
+        else if (st == Status.AwaitingReveal) _onShot(id, m, clear);
+        else _finish(id, m, uint8(_word(clear, 0)), EndReason.Points);
+    }
 
-        if (!bothFunded) {
+    function _onFunded(uint256 id, Match storage m, bytes calldata clear) private {
+        bool staked = m.stake > 0;
+        if (staked && _word(clear, 0) == 0) {
             m.status = Status.Cancelled;
             m.endReason = EndReason.Unfunded;
             _refund(m);
             emit MatchCancelled(id, EndReason.Unfunded);
             return;
         }
-        _begin(id, m, false);
+        bool heads = _word(clear, staked ? 1 : 0) != 0;
+        m.coinHeads = heads;
+        uint8 opener = heads == m.calledHeads ? 1 : 0;
+        emit CoinFlipped(id, heads, m.calledHeads, opener);
+        _begin(id, m, opener);
     }
 
     /// @dev Both seats are filled (and funded): draw the hidden defense and start the first turn.
-    function _begin(uint256 id, Match storage m, bool creatorFirst) private {
+    function _begin(uint256 id, Match storage m, uint8 opener) private {
         // Hidden defense, uniform in [DEFENSE_MIN, DEFENSE_MAX], generated on-chain by the FHE coprocessor.
         euint32 d = FHE.add(FHE.rem(FHE.randEuint32(), DEFENSE_MAX - DEFENSE_MIN + 1), DEFENSE_MIN);
         FHE.allowThis(d);
@@ -480,9 +528,9 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
             FHE.allowThis(m.scores[p]);
         }
 
-        uint256 seed = _seed(id);
-        m.objectType = uint8(seed % OBJECT_TYPES);
-        m.current = creatorFirst ? 0 : uint8((seed >> 8) & 1);
+        m.objectType = uint8(_seed(id) % OBJECT_TYPES);
+        m.opener = opener;
+        m.current = opener;
         m.status = Status.Active;
         emit MatchStarted(id, m.current, m.objectType);
         _startTurn(id, m);
@@ -512,16 +560,55 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
 
     function _shoot(uint256 id, Match storage m, uint8 me, euint32 power) private {
         FHE.allowThis(power);
-        uint8 shotIndex = m.shotsFired++;
+        uint8 k = m.shotsFired++;
         Shot storage s = _shots[id].push();
         s.shooter = m.players[me];
         s.power = power;
 
-        (ebool destroyed, ebool overshot) = _evaluateHit(m, s, me, power);
-        m.pending = destroyed;
-        m.pendingAux = overshot;
+        (s.hit, s.over) = _evaluateHit(m, s, me, power);
+        // A shot that decides the match carries the lead in the same public decryption, so the
+        // match never waits twice: a reply to a destroy (closer shot wins) or the last shot (points).
+        if (_isReply(id, k)) {
+            euint32 opener = _shots[id][k - 1].power;
+            _sealLead(m, me == 0 ? _closerLead(power, opener) : _closerLead(opener, power));
+        } else if (k == TOTAL_SHOTS - 1) {
+            _sealLead(m, _pointsLead(m));
+        }
         _awaitRelay(m, Status.AwaitingReveal);
-        emit ShotFired(id, shotIndex, s.shooter, FHE.toBytes32(destroyed), FHE.toBytes32(overshot));
+        emit ShotFired(id, k, s.shooter, FHE.toBytes32(s.hit), FHE.toBytes32(s.over));
+    }
+
+    /// @dev Shot k is the reply to a destroy: the opener's shot just before it, in the same round,
+    ///      destroyed the target.
+    function _isReply(uint256 id, uint8 k) private view returns (bool) {
+        return k % 2 == 1 && _shots[id][k - 1].destroyed;
+    }
+
+    /// @dev Lower power is closer to D when both shots destroyed (both lie in [D, 1.15·D]).
+    function _closerLead(euint32 p0, euint32 p1) private returns (euint8) {
+        return
+            FHE.select(
+                FHE.lt(p0, p1),
+                FHE.asEuint8(LEAD_SEAT0),
+                FHE.select(FHE.lt(p1, p0), FHE.asEuint8(LEAD_SEAT1), FHE.asEuint8(LEAD_LEVEL))
+            );
+    }
+
+    function _pointsLead(Match storage m) private returns (euint8) {
+        euint16 a = m.scores[0];
+        euint16 b = m.scores[1];
+        return
+            FHE.select(
+                FHE.eq(a, b),
+                FHE.asEuint8(LEAD_LEVEL),
+                FHE.select(FHE.gt(a, b), FHE.asEuint8(LEAD_SEAT0), FHE.asEuint8(LEAD_SEAT1))
+            );
+    }
+
+    function _sealLead(Match storage m, euint8 lead) private {
+        FHE.allowThis(lead);
+        FHE.makePubliclyDecryptable(lead);
+        m.lead = lead;
     }
 
     /// @dev The bot's turn. Its power comes from its encrypted belief [lo, hi] about D, which it
@@ -593,25 +680,27 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
         v = FHE.select(notHalf, hi, v);
     }
 
-    /// @notice Anyone relays the public decryption of the last shot's 2-bit outcome (destroyed, overshot).
-    /// @param id Match id.
-    /// @param destroyed The decrypted "destroyed" bit.
-    /// @param overshot The decrypted "overshot" bit.
-    /// @param proof Zama's decryption signatures for both bits.
-    function resolveShot(uint256 id, bool destroyed, bool overshot, bytes calldata proof) external {
-        Match storage m = _matches[id];
-        _expect(m, Status.AwaitingReveal);
-        bytes32[] memory handles = new bytes32[](2);
-        handles[0] = FHE.toBytes32(m.pending);
-        handles[1] = FHE.toBytes32(m.pendingAux);
-        FHE.checkSignatures(handles, abi.encode(destroyed, overshot), proof);
-
-        uint8 shotIndex = m.shotsFired - 1;
-        _shots[id][shotIndex].destroyed = destroyed;
-        _shots[id][shotIndex].overshot = overshot;
-        emit ShotResolved(id, shotIndex, destroyed, overshot);
-        if (destroyed) {
-            _settle(id, m, m.current, EndReason.Destroyed);
+    function _onShot(uint256 id, Match storage m, bytes calldata clear) private {
+        uint8 k = m.shotsFired - 1;
+        Shot storage s = _shots[id][k];
+        bool destroyed = _word(clear, 0) != 0;
+        s.destroyed = destroyed;
+        s.overshot = _word(clear, 1) != 0;
+        emit ShotResolved(id, k, destroyed, s.overshot);
+        uint8 me = m.current;
+        if (_isReply(id, k)) {
+            // The opener destroyed the target; this reply decides it.
+            if (destroyed) _finish(id, m, uint8(_word(clear, 2)), EndReason.Destroyed);
+            else _settle(id, m, 1 - me, EndReason.Destroyed);
+        } else if (destroyed && me == m.opener) {
+            // The opener destroyed it: the other player still gets the reply shot of this round.
+            m.status = Status.Active;
+            m.current = 1 - me;
+            _startTurn(id, m);
+        } else if (destroyed) {
+            _settle(id, m, me, EndReason.Destroyed);
+        } else if (k == TOTAL_SHOTS - 1) {
+            _finish(id, m, uint8(_word(clear, 2)), EndReason.Points);
         } else {
             m.status = Status.Active;
             _advance(id, m);
@@ -619,48 +708,40 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
     }
 
     /// @notice If the current player lets the clock run out, anyone can burn their turn.
-    ///         Two consecutive timeouts forfeit the match to the opponent.
+    ///         Two consecutive timeouts forfeit the match to the opponent, and a missed reply
+    ///         shot lets the opener's destroy stand.
     /// @param id Match id.
     function claimTimeout(uint256 id) external {
         Match storage m = _matches[id];
         _expect(m, Status.Active);
         if (block.timestamp <= m.turnDeadline) revert TurnNotExpired();
         uint8 me = m.current;
-        uint8 shotIndex = m.shotsFired++;
+        uint8 k = m.shotsFired++;
         Shot storage s = _shots[id].push();
         s.shooter = m.players[me];
         s.timedOut = true;
-        emit TimeoutClaimed(id, shotIndex, m.players[me]);
+        emit TimeoutClaimed(id, k, m.players[me]);
 
-        if (++m.strikes[me] >= MAX_STRIKES) {
+        if (_isReply(id, k)) {
+            _settle(id, m, 1 - me, EndReason.Destroyed);
+        } else if (++m.strikes[me] >= MAX_STRIKES) {
             _settle(id, m, 1 - me, EndReason.Forfeit);
         } else {
             _advance(id, m);
         }
     }
 
-    /// @notice Anyone relays the public decryption of the final comparison.
-    /// @param id Match id.
-    /// @param player0Wins The decrypted "seat 0 has more points" bit.
-    /// @param tie The decrypted "scores are equal" bit.
-    /// @param proof Zama's decryption signatures for both bits.
-    function settle(uint256 id, bool player0Wins, bool tie, bytes calldata proof) external {
-        Match storage m = _matches[id];
-        _expect(m, Status.Finalizing);
-        bytes32[] memory handles = new bytes32[](2);
-        handles[0] = FHE.toBytes32(m.pending);
-        handles[1] = FHE.toBytes32(m.pendingAux);
-        FHE.checkSignatures(handles, abi.encode(player0Wins, tie), proof);
-
-        if (tie) {
-            m.status = Status.Settled;
-            m.endReason = EndReason.Tie;
-            _refund(m);
-            _revealAll(id, m);
-            emit MatchSettled(id, address(0), EndReason.Tie);
-        } else {
-            _settle(id, m, player0Wins ? 0 : 1, EndReason.Points);
+    /// @dev End on a public lead: a seat wins, or level → tie, both refunded.
+    function _finish(uint256 id, Match storage m, uint8 lead, EndReason reason) private {
+        if (lead == LEAD_SEAT0 || lead == LEAD_SEAT1) {
+            _settle(id, m, lead - 1, reason);
+            return;
         }
+        m.status = Status.Settled;
+        m.endReason = EndReason.Tie;
+        _refund(m);
+        _revealAll(id, m);
+        emit MatchSettled(id, address(0), EndReason.Tie);
     }
 
     /// @notice Cancel a match that has waited more than RELAY_TIMEOUT for a public result, for
@@ -670,8 +751,7 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
     function abortStuck(uint256 id) external {
         Match storage m = _matches[id];
         Status st = m.status;
-        bool waiting = st == Status.Funding || st == Status.AwaitingReveal || st == Status.Finalizing;
-        if (!waiting || block.timestamp <= m.relayDeadline) revert NotStalled();
+        if (!_waiting(st) || block.timestamp <= m.relayDeadline) revert NotStalled();
         m.status = Status.Cancelled;
         m.endReason = EndReason.Stalled;
         _refund(m);
@@ -744,13 +824,16 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
         uint8 objectType;
         uint8 shotsFired;
         uint8 current;
+        uint8 opener;
+        uint8 relays;
         uint8[2] strikes;
+        bool calledHeads;
+        bool coinHeads;
         bool truthRecorded;
         uint32 revealedDefense;
         bytes32 defense;
         bytes32[2] scores;
-        bytes32 pending;
-        bytes32 pendingAux;
+        bytes32[] pending;
         bool vsBot;
     }
 
@@ -763,6 +846,8 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
         uint32 revealedPower;
         bytes32 power;
         bytes32 hint;
+        bytes32 hit;
+        bytes32 over;
     }
 
     /// @notice Handles of the bot's encrypted belief interval about D (readable by nobody but the contract).
@@ -795,14 +880,17 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
         v.objectType = m.objectType;
         v.shotsFired = m.shotsFired;
         v.current = m.current;
+        v.opener = m.opener;
+        v.relays = m.relays;
         v.strikes = m.strikes;
+        v.calledHeads = m.calledHeads;
+        v.coinHeads = m.coinHeads;
         v.truthRecorded = m.truthRecorded;
         v.revealedDefense = m.revealedDefense;
         v.defense = FHE.toBytes32(m.defense);
         v.scores[0] = FHE.toBytes32(m.scores[0]);
         v.scores[1] = FHE.toBytes32(m.scores[1]);
-        v.pending = FHE.toBytes32(m.pending);
-        v.pendingAux = FHE.toBytes32(m.pendingAux);
+        v.pending = _pendingHandles(id, m);
         v.vsBot = m.players[1] == address(this);
     }
 
@@ -822,7 +910,9 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
                 powerRevealed: s.powerRevealed,
                 revealedPower: s.revealedPower,
                 power: FHE.toBytes32(s.power),
-                hint: FHE.toBytes32(s.hint)
+                hint: FHE.toBytes32(s.hint),
+                hit: FHE.toBytes32(s.hit),
+                over: FHE.toBytes32(s.over)
             });
         }
     }
@@ -913,16 +1003,10 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
 
     function _advance(uint256 id, Match storage m) private {
         if (m.shotsFired >= TOTAL_SHOTS) {
-            ebool p0Wins = FHE.gt(m.scores[0], m.scores[1]);
-            ebool tie = FHE.eq(m.scores[0], m.scores[1]);
-            FHE.allowThis(p0Wins);
-            FHE.allowThis(tie);
-            FHE.makePubliclyDecryptable(p0Wins);
-            FHE.makePubliclyDecryptable(tie);
-            m.pending = p0Wins;
-            m.pendingAux = tie;
+            // Only after a timeout on the last turn: a fired last shot carries the lead itself.
+            _sealLead(m, _pointsLead(m));
             _awaitRelay(m, Status.Finalizing);
-            emit MatchFinalizing(id, FHE.toBytes32(p0Wins), FHE.toBytes32(tie));
+            emit MatchFinalizing(id, FHE.toBytes32(m.lead));
             return;
         }
         m.current = 1 - m.current;
@@ -938,7 +1022,48 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
     /// @dev Enter a state that waits for a public decryption, and start its relay clock.
     function _awaitRelay(Match storage m, Status s) private {
         m.status = s;
+        ++m.relays;
         m.relayDeadline = uint64(block.timestamp) + RELAY_TIMEOUT;
+    }
+
+    function _waiting(Status st) private pure returns (bool) {
+        return st == Status.Funding || st == Status.AwaitingReveal || st == Status.Finalizing;
+    }
+
+    /// @dev The handles the match is waiting to see publicly decrypted, in reveal() order.
+    function _pendingHandles(uint256 id, Match storage m) private view returns (bytes32[] memory h) {
+        Status st = m.status;
+        if (st == Status.Funding) {
+            if (m.stake == 0) return _one(m.coin);
+            h = new bytes32[](2);
+            h[0] = FHE.toBytes32(m.bothFunded);
+            h[1] = FHE.toBytes32(m.coin);
+        } else if (st == Status.AwaitingReveal) {
+            uint8 k = m.shotsFired - 1;
+            Shot storage s = _shots[id][k];
+            bool withLead = _isReply(id, k) || k == TOTAL_SHOTS - 1;
+            h = new bytes32[](withLead ? 3 : 2);
+            h[0] = FHE.toBytes32(s.hit);
+            h[1] = FHE.toBytes32(s.over);
+            if (withLead) h[2] = FHE.toBytes32(m.lead);
+        } else if (st == Status.Finalizing) {
+            return _one(m.lead);
+        }
+    }
+
+    function _one(ebool v) private pure returns (bytes32[] memory h) {
+        h = new bytes32[](1);
+        h[0] = FHE.toBytes32(v);
+    }
+
+    function _one(euint8 v) private pure returns (bytes32[] memory h) {
+        h = new bytes32[](1);
+        h[0] = FHE.toBytes32(v);
+    }
+
+    /// @dev The i-th 32-byte word of ABI-encoded clear values.
+    function _word(bytes calldata data, uint256 i) private pure returns (uint256) {
+        return uint256(bytes32(data[i * 32:(i + 1) * 32]));
     }
 
     function _settle(uint256 id, Match storage m, uint8 winnerIdx, EndReason reason) private {
@@ -990,12 +1115,6 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
         token.confidentialTransfer(to, amount);
     }
 
-    function _verify1(ebool handle, bytes memory clear, bytes calldata proof) private {
-        bytes32[] memory handles = new bytes32[](1);
-        handles[0] = FHE.toBytes32(handle);
-        FHE.checkSignatures(handles, clear, proof);
-    }
-
     function _expect(Match storage m, Status s) private view {
         if (m.status != s) revert BadStatus(s, m.status);
     }
@@ -1036,8 +1155,7 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
         return msg.sender;
     }
 
-    /// @dev Public randomness for the cosmetic target model and the first shooter. Visible to everyone
-    ///      once used, so it needs no confidentiality, only unpredictability before the block.
+    /// @dev Public randomness for the cosmetic target model only (who opens comes from the FHE coin).
     function _seed(uint256 id) private view returns (uint256) {
         return uint256(keccak256(abi.encode(block.prevrandao, block.timestamp, address(this), id)));
     }

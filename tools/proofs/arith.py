@@ -16,6 +16,8 @@ What is proven:
   4. The app's hint deductions (intel.ts deduce) are exact: a defense is inside the bracket for a
      hint exactly when the contract would have given that hint.
   5. Scores stay within 0..370 (start 100, three shots each).
+  6. The reply rule (_closerLead): when both shots of a round destroy the target, the lower power is
+     exactly the shot closer to the defense, and equal distance happens only at equal power.
 """
 import sys
 
@@ -153,6 +155,24 @@ prove("one shot moves a score in [0, 100 + 90·n] to [0, 100 + 90·(n+1)]",
       And(0 <= after, after <= STARTING_SCORE + 90 * (n + 1), fits(s + dec * 10, U16)),
       And(0 <= s, s <= STARTING_SCORE + 90 * n, 0 <= n, n < SHOTS_EACH, 0 <= dec, dec <= 9), in_range, capped)
 print(f"   so a final score is at most {STARTING_SCORE + 90 * SHOTS_EACH}, far below the uint16 limit {U16 - 1}")
+
+print("6. Reply rule: when both shots of a round destroy, the lower power is the closer shot")
+P2 = Int("P2")
+b1, b2 = bits(P, D), bits(P2, D)
+both = And(b1["reached"], Not(b1["over"]), b2["reached"], Not(b2["over"]))
+both_capped = And(capped, 0 <= P2, P2 <= POWER_CAP)
+
+
+def dist(x):
+    return If(x >= D, x - D, D - x)
+
+
+lead = If(P < P2, 1, If(P2 < P, 2, 3))  # _closerLead(p0, p1): LEAD_SEAT0 / LEAD_SEAT1 / LEAD_LEVEL
+prove("both destroy ⇒ (P0 < P1 ⇔ P0 is closer to D), and a level distance means equal powers",
+      And((P < P2) == (dist(P) < dist(P2)), (dist(P) == dist(P2)) == (P == P2)), both, in_range, both_capped)
+prove("the sealed lead names exactly the closer seat, or level only for identical shots",
+      And(Implies(dist(P) < dist(P2), lead == 1), Implies(dist(P2) < dist(P), lead == 2), (lead == 3) == (P == P2)),
+      both, in_range, both_capped)
 
 if failures:
     print(f"\n{failures} claim(s) FAILED")

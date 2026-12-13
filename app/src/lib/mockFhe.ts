@@ -80,7 +80,7 @@ export async function mockBackend(rpcUrl: string, wallet: WalletClient<Transport
     },
     async publicDecrypt(handles) {
       const r = await instance.publicDecrypt(handles);
-      return { clear: r.clearValues as Record<Hex, ClearValue>, proof: r.decryptionProof as Hex };
+      return { clear: r.clearValues as Record<Hex, ClearValue>, abi: r.abiEncodedClearValues as Hex, proof: r.decryptionProof as Hex };
     },
     dispose() {
       provider.destroy();
