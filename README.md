@@ -218,6 +218,7 @@ flowchart LR
 |---|---|---|
 | Rules, payouts, timeouts, session keys, forged signatures, the cost limit of every transaction (37 tests) | [`contracts/test/SiegeGame.ts`](contracts/test/SiegeGame.ts) | `npm test --prefix contracts` |
 | Who can decrypt each hidden value, at every phase of a PvP, session-key and bot match (3 tests) | [`contracts/test/Confidentiality.ts`](contracts/test/Confidentiality.ts) | (same) |
+| Random action sequences by players, an outsider and would-be session keys, forged consents included. After every action: money is conserved, nothing is left stuck, finished matches never change, matches only move along legal steps, and session bindings change only with the key's own consent | [`contracts/test/Model.ts`](contracts/test/Model.ts) | (same) |
 | Hint deductions and the match checker, with property-based tests | [`app/src/lib/*.test.ts`](app/src/lib), [`app/src/web3/session.test.ts`](app/src/web3/session.test.ts) | `npm test --prefix app` |
 | Proofs for every possible input: no overflow, the bot's range is always right, the app's deductions are exact | [`tools/proofs/arith.py`](tools/proofs/arith.py) | `npm run check:proofs` |
 | Game balance over 160,000 simulated matches | [`tools/sim/balance.ts`](tools/sim/balance.ts) | `npm run check:sim` |
