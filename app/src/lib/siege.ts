@@ -11,6 +11,7 @@
  * argument list fails `tsc`, not a player's transaction.
  */
 import type { ClearValue, FheBackend } from "./fhe";
+import { checkKmsProof, kmsSet, type KmsCheck } from "./kms";
 import {
   type Abi,
   type Account,
@@ -111,6 +112,8 @@ export type Truth = {
   powers: (number | null)[]; // null for timed-out shots
   hints: (Hint | null)[];
   scores: [number, number];
+  /** Zama's KMS signatures over these values, checked in this browser. */
+  kms?: KmsCheck | undefined;
 };
 
 export interface SiegeAddresses {
@@ -615,11 +618,26 @@ export class SiegeClient {
     }
   }
 
+  /**
+   * Check a public decryption's KMS signatures here, against the signer set read from Zama's
+   * KMSVerifier: what FHE.checkSignatures does on-chain, without trusting the relayer. Never throws.
+   */
+  async checkKms(handles: readonly Hex[], abi: Hex, proof: Hex): Promise<KmsCheck | undefined> {
+    try {
+      const set = await kmsSet(this.publicClient as Parameters<typeof kmsSet>[0]);
+      return set ? await checkKmsProof(set, handles, abi, proof) : undefined;
+    } catch (err) {
+      console.warn("[kms]", err);
+      return undefined;
+    }
+  }
+
   async truth(m: MatchView, shots: ShotView[]): Promise<Truth> {
     const powered = shots.map((s, i) => ({ s, i })).filter(({ s }) => !s.timedOut);
     const hinted = shots.map((s, i) => ({ s, i })).filter(({ s }) => s.hint !== zeroHash);
     const handles = [...new Set([m.defense, m.scores[0], m.scores[1], ...powered.map(({ s }) => s.power), ...hinted.map(({ s }) => s.hint)])];
-    const { clear } = await this.fhe.publicDecrypt(handles);
+    const { clear, abi, proof } = await this.fhe.publicDecrypt(handles);
+    const kms = await this.checkKms(handles, abi, proof);
     const r = { clearValues: clear };
     const powers: (number | null)[] = shots.map(() => null);
     const hints: (Hint | null)[] = shots.map(() => null);
@@ -630,6 +648,7 @@ export class SiegeClient {
       scores: [Number(r.clearValues[m.scores[0]]), Number(r.clearValues[m.scores[1]])],
       powers,
       hints,
+      kms,
     };
   }
 

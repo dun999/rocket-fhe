@@ -173,6 +173,12 @@ export function useMatchSync() {
               const [hit, over] = [r.clear[m.pending[0]!], r.clear[m.pending[1]!]];
               const verdicts = { ...useGame.getState().verdicts, [index]: { destroyed: Boolean(hit), overshot: Boolean(over) } };
               useGame.setState({ verdicts });
+              // Then check Zama's signatures on it here, as the contract will on reveal().
+              void client.checkKms(m.pending, r.abi, r.proof).then((kms) => {
+                const g = useGame.getState();
+                if (!kms || !alive || g.match?.id !== m.id || !g.verdicts[index]) return;
+                useGame.setState({ verdicts: { ...g.verdicts, [index]: { ...g.verdicts[index], kms } } });
+              });
             })
             .catch(() => peeked.delete(peekKey));
         }

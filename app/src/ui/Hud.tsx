@@ -13,6 +13,7 @@ export function TurnBanner() {
   const playing = useGame((s) => s.playing);
   const phase = useGame((s) => s.phase);
   const toast = useGame((s) => s.toast);
+  const kms = useGame((s) => (s.playing ? s.verdicts[s.playing.index]?.kms : undefined));
   const now = useNow(500);
   const [claiming, setClaiming] = useState(false);
   if (!m) return null;
@@ -43,7 +44,8 @@ export function TurnBanner() {
     meta =
       phase === "breach"
         ? `${replier === "You" ? "YOU GET" : `${replier.toUpperCase()} GETS`} ONE REPLY SHOT`
-        : `SHOT ${playing.index + 1} / ${TOTAL_SHOTS}`;
+        : `SHOT ${playing.index + 1} / ${TOTAL_SHOTS}` +
+          (kms?.ok && (phase === "destroyed" || phase === "overshoot" || phase === "standing") ? ` · ${kms.valid} OF ${kms.total} KMS NODES SIGNED ✓` : "");
   } else if (m.status === Status.Active) {
     mine = mySeat === m.current;
     const who = seatLabel(m, m.current as 0 | 1, account);

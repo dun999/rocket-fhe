@@ -3,7 +3,8 @@ import { expect, test, type Page } from "@playwright/test";
 /**
  * Full matches through the real UI: one against the contract's FHE bot, and a free duel between two
  * browsers that goes through the Zama coin flip. Every match must end on the result screen with
- * "✓ The math checks out", the app's own re-check of every revealed value against the chain.
+ * "✓ The math checks out", the app's own re-check of every revealed value against the chain, and
+ * with the KMS signatures on those values verified in the browser against the KMSVerifier's signers.
  */
 
 test.describe.configure({ mode: "serial" });
@@ -43,6 +44,7 @@ async function expectVerified(page: Page) {
   await expect(check).toHaveText(/✓/);
   await check.click();
   await expect(page.getByText("✓ The math checks out")).toBeVisible();
+  await expect(page.getByText(/✓ \d+ of \d+ nodes signed/)).toBeVisible();
 }
 
 test("a match against the FHE bot, played through the UI, verifies", async ({ page }) => {

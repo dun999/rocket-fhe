@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { Address, Hex } from "viem";
+import type { KmsCheck } from "../lib/kms";
 import type { Hint, MatchView, ShotView, Truth } from "../lib/siege";
 import { camShake } from "../scene/clock";
 
@@ -73,7 +74,7 @@ interface State {
   hints: Record<number, Hint>;
   myPowers: Record<number, number>;
   /** A shot's public verdict as soon as Zama decrypts it, before the reveal transaction confirms. */
-  verdicts: Record<number, { destroyed: boolean; overshot: boolean }>;
+  verdicts: Record<number, { destroyed: boolean; overshot: boolean; kms?: KmsCheck }>;
   stamp: number | undefined;
   damagedHouses: number[];
   overshootHouse: number | undefined;

@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { createPublicClient, createWalletClient, fallback, http, type Account, type Address, type Chain, type Hex, type Transport, type WalletClient } from "viem";
+import { createWalletClient, http, type Account, type Address, type Chain, type Hex, type Transport, type WalletClient } from "viem";
 import { mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
 import { useAccount, useWalletClient } from "wagmi";
-import { ADDRESSES, CHAIN_ID, NETWORK, RPC_URL, SEPOLIA_RPCS } from "../config";
+import { ADDRESSES, CHAIN_ID, NETWORK, RPC_URL } from "../config";
 import { zamaBackend, type FheBackend } from "../lib/fhe";
 import { useGame } from "../state/store";
 import { RULES, SiegeClient, signSessionConsent, type SessionGrant } from "../lib/siege";
@@ -19,6 +19,7 @@ import {
   SESSION_TTL_SEC,
   type LocalWallet,
 } from "./session";
+import { publicClient } from "./publicClient";
 import { chain } from "./wagmi";
 
 type Wallet = WalletClient<Transport, Chain, Account>;
@@ -83,17 +84,6 @@ const Ctx = createContext<SiegeCtx>({
   wrongChain: false,
   error: undefined,
   session: defaultSession,
-});
-
-const publicClient = createPublicClient({
-  chain,
-  transport:
-    NETWORK === "sepolia"
-      ? fallback(
-          SEPOLIA_RPCS.map((url) => http(url, { timeout: 12_000, retryCount: 1 })),
-          { rank: false, retryCount: 2 },
-        )
-      : http(RPC_URL),
 });
 
 const HARDHAT_MNEMONIC = "test test test test test test test test test test test junk"; // public test mnemonic, local only

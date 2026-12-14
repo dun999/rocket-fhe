@@ -66,11 +66,18 @@ async function main() {
   if (!anchored) {
     console.log("· no finished match with an anchored result yet: skipping the decryption check");
   } else {
-    const { clear } = await fhe.publicDecrypt([anchored.defense]);
+    const { clear, abi, proof } = await fhe.publicDecrypt([anchored.defense]);
     const value = Number(clear[anchored.defense]);
     check(
       value === anchored.revealedDefense,
       `Zama's key service re-decrypts match #${anchored.id}'s hidden defense (${value}) = the value anchored on-chain`,
+    );
+    const kms = await client.checkKms([anchored.defense], abi, proof);
+    check(
+      !!kms?.ok,
+      kms
+        ? `its proof carries ${kms.valid} valid signatures from the ${kms.total} KMS signers (threshold ${kms.threshold})`
+        : "could not read the KMS signer set",
     );
   }
   fhe.dispose?.();

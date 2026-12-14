@@ -1,4 +1,7 @@
+import { useEffect, useState } from "react";
 import { ADDRESSES, EXPLORER, NETWORK } from "../config";
+import { COPROCESSORS, KMS_OPERATORS, kmsSet, type KmsSet } from "../lib/kms";
+import { publicClient } from "../web3/publicClient";
 import { Lock } from "./common";
 import { Emblem } from "./Emblem";
 
@@ -156,6 +159,8 @@ export function HoodBody({ titleId = "hood-title" }: { titleId?: string }) {
         ))}
       </div>
 
+      <KmsLive />
+
       <div className="hood-note">
         {NETWORK === "sepolia" ? (
           <>
@@ -178,5 +183,75 @@ export function HoodBody({ titleId = "hood-title" }: { titleId?: string }) {
         )}
       </div>
     </>
+  );
+}
+
+/** The live Zama KMS signer set every public verdict must carry, read from its KMSVerifier. */
+function KmsLive() {
+  const [set, setSet] = useState<KmsSet | null>(null);
+  useEffect(() => {
+    let alive = true;
+    kmsSet(publicClient as Parameters<typeof kmsSet>[0])
+      .then((s) => alive && setSet(s))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+  if (!set) return null;
+  const sepolia = NETWORK === "sepolia";
+  return (
+    <section className="plate-shell kms-live" aria-label="Zama KMS, live">
+      <div className="plate-frame notched">
+        <div className="plate-body">
+          <div className="kms-count">
+            <b>
+              {set.threshold}
+              <small> of </small>
+              {set.signers.length}
+            </b>
+            <span>KMS signatures per verdict</span>
+          </div>
+          <div className="kms-text">
+            <p>
+              {sepolia ? (
+                <>
+                  Zama's decryption key is split between <b>{set.signers.length} independent KMS nodes</b>; no one of them can decrypt
+                  alone. Every public bit this game reveals carries at least {set.threshold} of their signatures. The contract checks
+                  them in <code>FHE.checkSignatures</code>, and <b>this page checks them again in your browser</b> against the signer
+                  set read live from Zama's KMSVerifier.
+                </>
+              ) : (
+                <>
+                  Local mock KMS: {set.signers.length} signer, threshold {set.threshold}. On Sepolia the same check runs against
+                  Zama's 13-node KMS.
+                </>
+              )}
+            </p>
+            {sepolia && (
+              <>
+                <div className="kms-ops" aria-label="KMS operators">
+                  <span className="kms-role">KMS</span>
+                  {KMS_OPERATORS.map((o) => (
+                    <span key={o}>{o}</span>
+                  ))}
+                </div>
+                <div className="kms-ops" aria-label="FHE coprocessors">
+                  <span className="kms-role">Coprocessors</span>
+                  {COPROCESSORS.map((o) => (
+                    <span key={o}>{o}</span>
+                  ))}
+                </div>
+              </>
+            )}
+            {EXPLORER && (
+              <a className="kms-link" href={`${EXPLORER}/address/${set.verifier}#readContract`} target="_blank" rel="noreferrer">
+                KMSVerifier on Etherscan ↗
+              </a>
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
   );
 }

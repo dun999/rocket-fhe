@@ -3,6 +3,7 @@ import { sfx } from "../audio/sfx";
 import { ADDRESSES, EXPLORER } from "../config";
 import { fmtN, WINDOW_PCT } from "../lib/intel";
 import { EndReason, formatRusd, HINT_INFO, type MatchView, OBJECTS, seatOf, type ShotView, TOTAL_SHOTS } from "../lib/siege";
+import type { KmsCheck } from "../lib/kms";
 import { verifyMatch } from "../lib/verify";
 import { mulberry32 } from "../scene/util";
 import { useGame } from "../state/store";
@@ -299,7 +300,7 @@ function ResultPanel({ res, truth }: { res: Result; truth: Truth | undefined }) 
         </>
       )}
 
-      {showVerify && check && <VerifyTable check={check} />}
+      {showVerify && check && <VerifyTable check={check} kms={truth?.kms} />}
 
       <div className="plate-shell">
         <div className="plate-frame">
@@ -410,7 +411,7 @@ function ShotStory({ res, truth }: { res: Result; truth: Truth }) {
   );
 }
 
-function VerifyTable({ check }: { check: NonNullable<ReturnType<typeof verifyMatch>> }) {
+function VerifyTable({ check, kms }: { check: NonNullable<ReturnType<typeof verifyMatch>>; kms: KmsCheck | undefined }) {
   return (
     <div className="plate-shell">
       <div className="plate-frame notched">
@@ -454,6 +455,14 @@ function VerifyTable({ check }: { check: NonNullable<ReturnType<typeof verifyMat
             <span>Payout</span>
             <b className={check.winner.ok ? "ok" : "bad"}>{check.winner.ok ? "✓ verified" : "✕ unexpected"}</b>
           </div>
+          {kms && (
+            <div className="kv" title="The decrypted numbers above carry Zama's KMS threshold signatures; this browser recovered each signer and matched it against the live KMSVerifier set.">
+              <span>Zama KMS signatures</span>
+              <b className={kms.ok ? "ok" : "bad"}>
+                {kms.ok ? "✓" : "✕"} {kms.valid} of {kms.total} nodes signed · {kms.threshold} needed
+              </b>
+            </div>
+          )}
         </div>
       </div>
     </div>

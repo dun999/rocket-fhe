@@ -1647,6 +1647,27 @@ button.chip:focus-visible { outline: none; --rim: var(--yellow); }
 }
 .hood-note a { color: var(--chalk-ink); font-weight: 700; text-decoration: underline; }
 
+.kms-live { margin-bottom: 22px; }
+.kms-live .plate-body { display: grid; grid-template-columns: auto 1fr; gap: 22px; align-items: center; padding: 18px 22px; }
+.kms-count { display: grid; justify-items: center; gap: 4px; min-width: 120px; text-align: center; }
+.kms-count b { font: italic 800 44px/1 var(--display); color: var(--yellow); letter-spacing: 0.02em; }
+.kms-count b small { font-size: 18px; color: var(--ink-2); }
+.kms-count span { font: 700 10px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); max-width: 120px; }
+.kms-text p { margin: 0 0 10px; font-size: 13.5px; line-height: 1.5; color: var(--ink-2); }
+.kms-text p b { color: #fff; }
+.kms-text code { font: 600 11px var(--mono); color: var(--sealed-ink); }
+.kms-ops { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 6px; }
+.kms-ops span {
+  font: 600 10.5px var(--mono);
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: var(--sealed);
+  border: 1px solid var(--sealed-border);
+  color: var(--sealed-ink);
+}
+.kms-ops .kms-role { background: none; border-color: transparent; color: var(--muted); padding-left: 0; text-transform: uppercase; letter-spacing: 0.06em; }
+.kms-link { font: 700 11px var(--mono); color: var(--yellow); }
+
 /* ───────── IN-MATCH SCULPTED GAME HUD ───────── */
 
 /* Top-center double-angled chevron pennant */
@@ -2490,6 +2511,7 @@ button.chip:focus-visible { outline: none; --rim: var(--yellow); }
   .dispatch-layout { grid-template-columns: 1fr; }
   .m-col-8, .m-col-4, .m-col-6 { grid-column: span 12; }
   .spec-cards { grid-template-columns: 1fr; }
+  .kms-live .plate-body { grid-template-columns: 1fr; }
   .battle-strip { grid-template-columns: 52px 1fr auto; }
   .battle-sub, .battle-facts { display: none; }
   .hood-flow { grid-template-columns: 1fr; }
