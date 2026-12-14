@@ -32,6 +32,8 @@ export const PRIM = {
   /** Unit cylinder, centred, height 1, radius 1. */
   cyl: clean(new THREE.CylinderGeometry(1, 1, 1, 10)),
   cyl6: clean(new THREE.CylinderGeometry(1, 1, 1, 6)),
+  /** cyl6 without end caps, for trunks whose ends are buried (12 triangles instead of 24). */
+  cyl6Open: clean(new THREE.CylinderGeometry(1, 1, 1, 6, 1, true)),
   /** Square pyramid, base 1×1 at y=0, apex at y=1. */
   pyramid: clean(new THREE.ConeGeometry(Math.SQRT1_2, 1, 4, 1).rotateY(Math.PI / 4).translate(0, 0.5, 0)),
   cone: clean(new THREE.ConeGeometry(1, 1, 8, 1).translate(0, 0.5, 0)),

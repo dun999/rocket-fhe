@@ -3,7 +3,7 @@ import { useRef } from "react";
 import * as THREE from "three";
 import { seatOf, Status } from "../../lib/siege";
 import { useGame } from "../../state/store";
-import { simClock } from "../clock";
+import { camShake, simClock } from "../clock";
 import { LAUNCHER, TARGET } from "../layout";
 import { active, aimForShot, overshootArcAt, pathAt } from "../shotPlan";
 import { damp, noise2 } from "../util";
@@ -170,9 +170,8 @@ export function Director() {
     c.key = shot.key;
 
     // trauma shake
-    const g = useGame.getState();
-    const trauma = g.trauma;
-    if (trauma > 0) useGame.setState({ trauma: Math.max(0, trauma - dt * 1.4) });
+    const trauma = camShake.trauma;
+    if (trauma > 0) camShake.trauma = Math.max(0, trauma - dt * 1.4);
     const sh = trauma * trauma;
     camera.position.set(c.pos.x + noise2(t * 22, 1) * sh * 1.4, c.pos.y + noise2(t * 22, 7) * sh * 1.1, c.pos.z + noise2(t * 22, 13) * sh * 1.4);
     camera.lookAt(c.look);

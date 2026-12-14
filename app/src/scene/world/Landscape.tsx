@@ -11,6 +11,8 @@ import { applyHaze, hazeColor } from "./haze";
 /** Perimeter resolution of the battlefield mesh (segments along x and z); the valley's first ring reuses it. */
 export const GROUND_SEGS = { x: 120, z: 60 } as const;
 const RINGS = 182;
+/** Size (m) of the square cells the forest is split into for frustum culling. */
+const PINE_CELL = 400;
 const GROWTH = 1.0175;
 const CX = (WORLD.xMin + WORLD.xMax) / 2;
 const CZ = (WORLD.zMin + WORLD.zMax) / 2;
@@ -188,10 +190,11 @@ function valleyMaterial(map: THREE.Texture) {
   return applyHaze(m, 0.6, 300, 2600, "valley");
 }
 
-/** Low-poly spruce: trunk plus three stacked cones, vertex-coloured. */
+/** Low-poly spruce: trunk plus three stacked cones, vertex-coloured (60 triangles, ~6000 instances). */
 function pineGeometry() {
   const p = new Parts();
-  p.add(PRIM.cyl6, "#5a3a24", [0, 0.6, 0], [0.18, 1.2, 0.18]);
+  // open trunk: its top is inside the lowest cone and its foot below ground
+  p.add(PRIM.cyl6Open, "#5a3a24", [0, 0.6, 0], [0.18, 1.2, 0.18]);
   p.add(PRIM.cone, "#2c5a35", [0, 0.9, 0], [1.25, 2.1, 1.25]);
   p.add(PRIM.cone, "#33663b", [0, 2.0, 0], [0.98, 1.8, 0.98]);
   p.add(PRIM.cone, "#3b7342", [0, 3.0, 0], [0.66, 1.6, 0.66]);
@@ -364,24 +367,37 @@ export function Landscape({ detailMap }: { detailMap: THREE.Texture }) {
     const r = mulberry32(77);
     const CAP = 6000;
     const pineMat = applyHaze(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95 }), 0.6, 300, 2600, "pine");
-    const pine = new THREE.InstancedMesh(pineGeometry(), pineMat, Math.min(CAP, valley.forest.length));
-    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), tint = new THREE.Color();
+    const pineGeo = pineGeometry();
+    const q = new THREE.Quaternion(), e = new THREE.Euler();
     const keep = Math.min(1, CAP / valley.forest.length);
-    let count = 0;
+    const trees: { m: THREE.Matrix4; shade: number }[] = [];
     for (const f of valley.forest) {
-      if (count >= pine.count) break;
+      if (trees.length >= CAP) break;
       const d = Math.hypot(f.x - CX, f.z - CZ);
       if (r() > keep) continue;
       const s = (1.3 + r() * 0.9) * (1 + d / 260);
-      m4.compose(new THREE.Vector3(f.x + (r() - 0.5) * 3, f.y - 0.3, f.z + (r() - 0.5) * 3), q.setFromEuler(e.set(0, r() * 6, 0)), new THREE.Vector3(s, s * (0.9 + r() * 0.5), s));
-      pine.setMatrixAt(count, m4);
-      pine.setColorAt(count, tint.setScalar(0.8 + r() * 0.35));
-      count++;
+      const m = new THREE.Matrix4().compose(new THREE.Vector3(f.x + (r() - 0.5) * 3, f.y - 0.3, f.z + (r() - 0.5) * 3), q.setFromEuler(e.set(0, r() * 6, 0)), new THREE.Vector3(s, s * (0.9 + r() * 0.5), s));
+      trees.push({ m, shade: 0.8 + r() * 0.35 });
     }
-    pine.count = count;
-    pine.name = "pines";
-    pine.receiveShadow = true;
-    pine.computeBoundingSphere();
+    // ~6000 trees × 72 triangles were one instanced draw with one bounding sphere around the whole
+    // valley, so all of them were drawn every frame. Cells of their own get frustum-culled.
+    const cells = new Map<string, typeof trees>();
+    for (const t of trees) {
+      const k = `${Math.floor(t.m.elements[12] / PINE_CELL)},${Math.floor(t.m.elements[14] / PINE_CELL)}`;
+      if (!cells.has(k)) cells.set(k, []);
+      cells.get(k)!.push(t);
+    }
+    const tint = new THREE.Color();
+    const pines = [...cells.values()].map((list) => {
+      const mesh = new THREE.InstancedMesh(pineGeo, pineMat, list.length);
+      list.forEach((t, i) => {
+        mesh.setMatrixAt(i, t.m);
+        mesh.setColorAt(i, tint.setScalar(t.shade));
+      });
+      mesh.receiveShadow = true;
+      mesh.computeBoundingSphere();
+      return mesh;
+    });
 
     // chalets dotted over the meadows and shelves
     const chalets: { geo: { body: THREE.BufferGeometry; glass: THREE.BufferGeometry }; x: number; y: number; z: number; ry: number }[] = [];
@@ -401,7 +417,7 @@ export function Landscape({ detailMap }: { detailMap: THREE.Texture }) {
     const fallMat = waterfallMaterial();
     const falls = FALLS.map(([x, s, w]) => waterfallGeometry(x, s, w));
     const lakeMat = lakeMaterial();
-    return { valley, mat, pine, chalets, fallMat, falls, lakeMat };
+    return { valley, mat, pines, pineGeo, pineMat, chalets, fallMat, falls, lakeMat };
   }, [detailMap]);
 
   const chaletMat = useMemo(() => applyHaze(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), 0.6, 300, 2600, "chalet"), []);
@@ -411,9 +427,9 @@ export function Landscape({ detailMap }: { detailMap: THREE.Texture }) {
       built.valley.geo.dispose();
       built.mat.map?.dispose();
       built.mat.dispose();
-      built.pine.geometry.dispose();
-      (built.pine.material as THREE.Material).dispose();
-      built.pine.dispose();
+      built.pineGeo.dispose();
+      built.pineMat.dispose();
+      built.pines.forEach((p) => p.dispose());
       built.chalets.forEach((c) => {
         c.geo.body.dispose();
         c.geo.glass.dispose();
@@ -443,7 +459,11 @@ export function Landscape({ detailMap }: { detailMap: THREE.Texture }) {
   return (
     <group>
       <mesh name="valley" geometry={built.valley.geo} material={built.mat} receiveShadow />
-      <primitive object={built.pine} />
+      <group name="pines">
+        {built.pines.map((p, i) => (
+          <primitive key={i} object={p} />
+        ))}
+      </group>
       {built.chalets.map((c, i) => (
         <group key={i} position={[c.x, c.y, c.z]} rotation-y={c.ry}>
           <mesh geometry={c.geo.body} material={chaletMat} receiveShadow />

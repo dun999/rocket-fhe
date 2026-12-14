@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { env } from "../env";
+import { uploadFirst } from "../util";
 import { currentWind } from "../world/Wind";
 
 /**
@@ -87,9 +88,10 @@ varying vec2 vUv;
 varying float vProg;
 varying float vAlpha;
 varying float vBright;
+// the atlas is uploaded unflipped (row 0 = frame 0 at v = 0), so each cell is read upside down
 vec2 cellUv(float f) {
-  vec2 cell = vec2(mod(f, grid.x), grid.y - 1.0 - floor(f / grid.x));
-  return (cell + vUv) / grid;
+  vec2 cell = vec2(mod(f, grid.x), floor(f / grid.x));
+  return (cell + vec2(vUv.x, 1.0 - vUv.y)) / grid;
 }
 void main() {
   float f = vProg * (frames - 1.0);
@@ -237,10 +239,7 @@ class Book {
       this.mesh.setMatrixAt(i, this.m);
     }
     this.mesh.count = this.count;
-    if (this.count) {
-      this.mesh.instanceMatrix.needsUpdate = true;
-      this.prog.needsUpdate = this.fade.needsUpdate = this.rot.needsUpdate = this.bright.needsUpdate = true;
-    }
+    if (this.count) for (const a of [this.mesh.instanceMatrix, this.prog, this.fade, this.rot, this.bright]) uploadFirst(a, this.count);
     (this.mat.uniforms.uTint.value as THREE.Color).copy(tint);
   }
 
@@ -248,6 +247,24 @@ class Book {
     this.count = 0;
     this.mesh.count = 0;
   }
+}
+
+/**
+ * Decode an atlas off the main thread (an ImageBitmap) where the browser can: a 2048² image decoded
+ * by the WebGL upload instead blocks a frame for ~70 ms, and there are ten of them. Uploaded as
+ * stored (no flip), which the shader accounts for, so both paths give the same orientation.
+ */
+async function loadAtlas(url: string): Promise<THREE.Texture> {
+  if (typeof createImageBitmap === "undefined") {
+    const tex = await new THREE.TextureLoader().loadAsync(url);
+    tex.flipY = false;
+    return tex;
+  }
+  const bmp = await new THREE.ImageBitmapLoader().setOptions({ premultiplyAlpha: "none" }).loadAsync(url);
+  const tex = new THREE.Texture(bmp);
+  tex.flipY = false;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 const NIGHT_TINT = new THREE.Color(0.3, 0.34, 0.48);
@@ -267,13 +284,11 @@ class FlipbookEngine {
         const res = await fetch(`${base}fx/manifest.json`);
         if (!res.ok || !(res.headers.get("content-type") ?? "").includes("json")) return;
         const manifest = (await res.json()) as Partial<Record<FlipKind, Entry[]>>;
-        const loader = new THREE.TextureLoader();
         await Promise.all(
           (Object.entries(manifest) as [FlipKind, Entry[]][]).flatMap(([kind, list]) =>
             list.map(async (e) => {
-              const tex = await loader.loadAsync(`${base}fx/${e.file}`);
+              const tex = await loadAtlas(`${base}fx/${e.file}`);
               tex.colorSpace = THREE.SRGBColorSpace;
-              tex.anisotropy = 4;
               const book = new Book(kind, e, tex);
               this.books.push(book);
               this.group.add(book.mesh);
@@ -285,6 +300,11 @@ class FlipbookEngine {
       }
     })();
     return this.loading;
+  }
+
+  /** The loaded atlases, for uploading them to the GPU ahead of their first use. */
+  textures(): THREE.Texture[] {
+    return this.books.map((b) => b.mat.uniforms.map.value as THREE.Texture);
   }
 
   has(kind: FlipKind) {

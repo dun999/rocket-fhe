@@ -1,3 +1,5 @@
+import type { BufferAttribute } from "three";
+
 /** Deterministic PRNG. */
 export function mulberry32(seed: number) {
   return () => {
@@ -31,3 +33,10 @@ export function noise2(x: number, y: number) {
 
 /** Frame-rate independent exponential damping factor. */
 export const damp = (lambda: number, dt: number) => 1 - Math.exp(-lambda * dt);
+
+/** Mark the first `items` entries of a per-instance attribute for upload (not its whole capacity). */
+export function uploadFirst(attr: BufferAttribute, items: number) {
+  attr.clearUpdateRanges();
+  attr.addUpdateRange(0, items * attr.itemSize);
+  attr.needsUpdate = true;
+}

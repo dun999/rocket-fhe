@@ -17,9 +17,8 @@ function ChunkMesh({ c }: { c: Chunk }) {
   return <mesh geometry={geometryFor(c)} material={materialFor(c.c, c.m)} position={c.p} rotation={c.r ?? [0, 0, 0]} castShadow receiveShadow />;
 }
 
-// Rapier (physics + its wasm) only loads when something is about to collapse.
-const loadRubble = () => import("./Rubble");
-const Rubble = lazy(loadRubble);
+// Rapier (physics + its wasm) only loads in a match, where something can collapse.
+const Rubble = lazy(() => import("./Rubble"));
 
 /** Damage taken so far, keyed by object type so a match switch never shows stale damage. */
 interface Damage {
@@ -87,9 +86,6 @@ function useShowcase() {
 export function Target() {
   const showcase = useShowcase();
   const inMatch = useGame((s) => s.screen === "match");
-  useEffect(() => {
-    if (inMatch) void loadRubble();
-  }, [inMatch]);
   const objectType = useGame((s) => (s.screen === "lobby" ? showcase : (s.match?.objectType ?? 0)));
   const def = TARGETS[objectType % TARGETS.length];
   const group = useRef<THREE.Group>(null);
@@ -227,11 +223,12 @@ export function Target() {
 
   return (
     <group position={[TARGET.x, 0, TARGET.z]}>
-      {broken ? (
+      {(inMatch || broken) && (
         <Suspense fallback={null}>
-          <Rubble chunks={broken.chunks} impact={broken.impact} instant={broken.instant} />
+          <Rubble collapse={broken} />
         </Suspense>
-      ) : (
+      )}
+      {!broken && (
         <group ref={group}>
           {def.chunks.map((c, i) => (dmg.removed.has(i) ? null : <ChunkMesh key={`${objectType}-${i}`} c={c} />))}
         </group>
@@ -240,13 +237,11 @@ export function Target() {
       {dmg.debris.map((d) => (
         <DebrisMesh key={`${objectType}-d${d.i}`} c={def.chunks[d.i]} d={d} />
       ))}
-      {/* scorched ground under the target after destruction */}
-      {broken && (
-        <mesh rotation-x={-Math.PI / 2} position-y={0.04}>
-          <circleGeometry args={[11, 40]} />
-          <meshStandardMaterial color="#3d3530" transparent opacity={0.55} depthWrite={false} />
-        </mesh>
-      )}
+      {/* scorched ground under the target after destruction (always mounted, so its shader is precompiled) */}
+      <mesh rotation-x={-Math.PI / 2} position-y={0.04} visible={!!broken}>
+        <circleGeometry args={[11, 40]} />
+        <meshStandardMaterial color="#3d3530" transparent opacity={0.55} depthWrite={false} />
+      </mesh>
     </group>
   );
 }

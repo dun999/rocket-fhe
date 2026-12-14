@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { uploadFirst } from "../util";
 import { currentWind } from "../world/Wind";
 import { contrail } from "./Contrail";
 import { flip } from "./flipbook";
@@ -37,7 +38,8 @@ export interface EmitOpts {
   shape?: THREE.Vector3Like;
 }
 
-const CAP: Record<Layer, number> = { puff: 900, glow: 500, spark: 350, debris: 280 };
+export const CAP: Record<Layer, number> = { puff: 900, glow: 500, spark: 350, debris: 280 };
+
 
 class Pool {
   readonly cap: number;
@@ -230,8 +232,8 @@ export class ParticleEngine {
     }
     mesh.count = p.count;
     if (p.count > 0) {
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      uploadFirst(mesh.instanceMatrix, p.count);
+      if (mesh.instanceColor) uploadFirst(mesh.instanceColor, p.count);
     }
   }
 

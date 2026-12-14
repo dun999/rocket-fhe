@@ -5,6 +5,7 @@ import { seatOf, Status } from "../../lib/siege";
 import { onOvershootImpact, onRocketImpact } from "../../state/director";
 import { useGame } from "../../state/store";
 import { simClock } from "../clock";
+import { rocketGlow } from "../fx/FxLayer";
 import { exhaust, fx, launchBlast } from "../fx/particles";
 import { LAUNCHER, PALETTE, PIVOT_HEIGHT, RAIL_LENGTH } from "../layout";
 import { active, aimForShot, overshootArcAt, pathAt, type ShotPlan } from "../shotPlan";
@@ -43,6 +44,17 @@ export function RocketModel({ scale = 1 }: { scale?: number }) {
 }
 
 const REST = { yaw: 0, pitch: 150 };
+
+/** Show the flying rocket at `p` heading along unit `d`, its exhaust glow just behind the nozzle. */
+function showFlyer(fl: THREE.Group, p: THREE.Vector3, d: THREE.Vector3) {
+  fl.visible = true;
+  fl.position.copy(p);
+  fl.quaternion.setFromUnitVectors(X_AXIS, d);
+  rocketGlow.on = true;
+  rocketGlow.x = p.x - d.x * 1.8;
+  rocketGlow.y = p.y - d.y * 1.8;
+  rocketGlow.z = p.z - d.z * 1.8;
+}
 
 /** Which aim the launcher should show right now. */
 function useLauncherPose() {
@@ -100,6 +112,7 @@ export function Launcher() {
     railRocket.current!.scale.setScalar(Math.max(0.001, rs));
 
     const fl = flyer.current!;
+    rocketGlow.on = false;
 
     // ── verdict-resolved overshoot follow-through: fiery rocket streaking over the wall into a village house ──
     if (arc && phase === "overshoot") {
@@ -117,9 +130,7 @@ export function Launcher() {
       tmp.d.copy(tmp.q).sub(tmp.p);
       if (tmp.d.lengthSq() < 1e-8) tmp.d.set(1, 0, 0);
       tmp.d.normalize();
-      fl.visible = true;
-      fl.position.copy(tmp.p);
-      fl.quaternion.setFromUnitVectors(X_AXIS, tmp.d);
+      showFlyer(fl, tmp.p, tmp.d);
       st.roll += simClock.dt * 7.5;
       if (spinGroup.current) spinGroup.current.rotation.x = st.roll;
       exhaust({ x: tmp.p.x - tmp.d.x * 1.5, y: tmp.p.y - tmp.d.y * 1.5, z: tmp.p.z - tmp.d.z * 1.5 }, tmp.d, simClock.dt);
@@ -171,9 +182,7 @@ export function Launcher() {
     tmp.d.copy(tmp.q).sub(tmp.p);
     if (tmp.d.lengthSq() < 1e-8) tmp.d.set(1, 0, 0);
     tmp.d.normalize();
-    fl.visible = true;
-    fl.position.copy(tmp.p);
-    fl.quaternion.setFromUnitVectors(X_AXIS, tmp.d);
+    showFlyer(fl, tmp.p, tmp.d);
     st.roll += simClock.dt * plan.spinRate;
     if (spinGroup.current) spinGroup.current.rotation.x = st.roll;
     exhaust({ x: tmp.p.x - tmp.d.x * 1.5, y: tmp.p.y - tmp.d.y * 1.5, z: tmp.p.z - tmp.d.z * 1.5 }, tmp.d, simClock.dt);
@@ -238,11 +247,11 @@ export function Launcher() {
           </group>
         </group>
       </group>
+      {/* its exhaust light is FxLayer's shared point light (see rocketGlow) */}
       <group ref={flyer} visible={false}>
         <group ref={spinGroup}>
           <RocketModel />
         </group>
-        <pointLight color="#ffb35c" intensity={60} distance={18} decay={2} position={[-1.8, 0, 0]} />
       </group>
     </group>
   );

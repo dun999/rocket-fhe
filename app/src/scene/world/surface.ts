@@ -41,14 +41,15 @@ function load() {
       const res = await fetch(`${import.meta.env.BASE_URL}tex/surfaces.webp`);
       if (!res.ok || !(res.headers.get("content-type") ?? "").startsWith("image/")) return;
       const bmp = await createImageBitmap(await res.blob());
-      const size = bmp.width;
-      const canvas = new OffscreenCanvas(size, bmp.height);
-      const ctx = canvas.getContext("2d")!;
+      // read the size before close(): a closed ImageBitmap reports 0 × 0 (the atlas never loaded)
+      const { width: size, height } = bmp;
+      const canvas = new OffscreenCanvas(size, height);
+      const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
       ctx.drawImage(bmp, 0, 0);
       bmp.close();
       // the atlas has no alpha, so canvas premultiplication can't distort the data
-      const data = new Uint8Array(ctx.getImageData(0, 0, size, bmp.height).data.buffer);
-      const tex = new THREE.DataArrayTexture(data, size, size, Math.min(LAYERS, Math.floor(bmp.height / size)));
+      const data = new Uint8Array(ctx.getImageData(0, 0, size, height).data.buffer);
+      const tex = new THREE.DataArrayTexture(data, size, size, Math.min(LAYERS, Math.floor(height / size)));
       tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
       tex.minFilter = THREE.LinearMipmapLinearFilter;
       tex.magFilter = THREE.LinearFilter;
@@ -61,6 +62,12 @@ function load() {
     }
   })();
   return loading;
+}
+
+/** The surface atlas once loaded (or the neutral stand-in if it failed), for uploading it ahead of use. */
+export async function surfaceTexture(): Promise<THREE.Texture> {
+  await load();
+  return shared.uSurfTex.value;
 }
 
 function hash2(s: string): [number, number] {

@@ -2,13 +2,14 @@ import { AdaptiveDpr, PerformanceMonitor } from "@react-three/drei";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { Bloom, EffectComposer, N8AO, SMAA, TiltShift2, ToneMapping, Vignette } from "@react-three/postprocessing";
 import { ToneMappingMode } from "postprocessing";
-import { Suspense } from "react";
+import { Suspense, useState } from "react";
 import * as THREE from "three";
 import { useGame, type GfxQuality } from "../state/store";
 import { Director } from "./camera/Director";
 import { simClock } from "./clock";
 import { FxLayer } from "./fx/FxLayer";
 import { PALETTE } from "./layout";
+import { Warmup } from "./Warmup";
 import { Critters } from "./world/Critters";
 import { Launcher } from "./world/Launcher";
 import { Backdrop, Clouds, DayNight, Lights, SkyDome } from "./world/Sky";
@@ -63,13 +64,17 @@ export function Stage() {
   // the pre-rendered cinematic covers the title screen: stop drawing underneath it
   const idle = useGame((s) => s.attract);
   const dpr: [number, number] = gfx === "high" ? [1, 1.75] : gfx === "balanced" ? [1, 1.35] : [1, 1];
+  // MSAA on the canvas only helps "lite": with post-processing the scene is drawn into the composer's
+  // buffer and the canvas just receives one full-screen quad, so its multisampled buffers (~100 MB at
+  // 1080p) would be pure cost. Fixed when the context is created.
+  const [antialias] = useState(() => useGame.getState().gfx === "lite");
   return (
     <Canvas
       frameloop={idle ? "never" : "always"}
       shadows
       flat={gfx !== "lite"}
       dpr={dpr}
-      gl={{ antialias: true, powerPreference: "high-performance", stencil: false }}
+      gl={{ antialias, powerPreference: "high-performance", stencil: false }}
       camera={{ position: [150, 80, 160], fov: 40, near: 0.5, far: 6500 }}
       onCreated={({ gl, scene }) => {
         gl.shadowMap.type = THREE.PCFShadowMap;
@@ -100,6 +105,7 @@ export function Stage() {
         <Launcher />
         <WindFlags />
         <FxLayer />
+        <Warmup />
       </Suspense>
       <Director />
       <Effects gfx={gfx} />

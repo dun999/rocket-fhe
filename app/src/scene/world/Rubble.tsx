@@ -19,8 +19,35 @@ function colliderFor(c: Chunk) {
   }
 }
 
+export interface Collapse {
+  chunks: Chunk[];
+  impact: THREE.Vector3;
+  instant: boolean;
+}
+
+/**
+ * The physics world for a collapse. Target mounts it (empty and paused) as soon as a match opens, so
+ * Rapier's wasm is initialised before anything falls, instead of the target vanishing while it loads.
+ */
+export default function Rubble({ collapse }: { collapse: Collapse | null }) {
+  return (
+    <Physics gravity={[0, -16, 0]} timeStep="vary" paused={!collapse}>
+      {collapse && <Bodies key={idOf(collapse)} {...collapse} />}
+    </Physics>
+  );
+}
+
+// each collapse gets fresh rigid bodies (a body keeps its own pose once created)
+const ids = new WeakMap<Collapse, number>();
+let lastId = 0;
+function idOf(c: Collapse) {
+  let id = ids.get(c);
+  if (id === undefined) ids.set(c, (id = ++lastId));
+  return id;
+}
+
 /** Chunks as dynamic rigid bodies, blasted away from the impact point. */
-export default function Rubble({ chunks, impact, instant }: { chunks: Chunk[]; impact: THREE.Vector3; instant: boolean }) {
+function Bodies({ chunks, impact, instant }: Collapse) {
   const bodies = useMemo(
     () =>
       chunks.map((c) => {
@@ -43,7 +70,7 @@ export default function Rubble({ chunks, impact, instant }: { chunks: Chunk[]; i
     [chunks, impact, instant],
   );
   return (
-    <Physics gravity={[0, -16, 0]} timeStep="vary">
+    <>
       <RigidBody type="fixed" colliders={false}>
         <CuboidCollider args={[80, 0.5, 80]} position={[0, -0.5, 0]} friction={1.2} />
       </RigidBody>
@@ -65,7 +92,7 @@ export default function Rubble({ chunks, impact, instant }: { chunks: Chunk[]; i
           <mesh geometry={geometryFor(c)} material={materialFor(c.c, c.m)} castShadow receiveShadow />
         </RigidBody>
       ))}
-    </Physics>
+    </>
   );
 }
 

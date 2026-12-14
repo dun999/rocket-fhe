@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { Address, Hex } from "viem";
 import type { Hint, MatchView, ShotView, Truth } from "../lib/siege";
+import { camShake } from "../scene/clock";
 
 export type Screen = "lobby" | "match";
 
@@ -81,7 +82,6 @@ interface State {
   aim: { power: number };
   toasts: Toast[];
   timeScale: number;
-  trauma: number;
   muted: boolean;
   night: boolean;
   gfx: GfxQuality;
@@ -161,7 +161,6 @@ export const useGame = create<State & Actions>((set, get) => ({
   ...initialMatchState,
   aim: { power: 50_000 },
   toasts: [],
-  trauma: 0,
   muted: false,
   night: loadNight(),
   gfx: loadGfx(),
@@ -195,7 +194,9 @@ export const useGame = create<State & Actions>((set, get) => ({
     setTimeout(() => get().dismissToast(id), kind === "error" ? 9000 : 5000);
   },
   dismissToast: (id) => set({ toasts: get().toasts.filter((t) => t.id !== id) }),
-  shake: (amount) => set({ trauma: Math.min(1, get().trauma + amount) }),
+  shake: (amount) => {
+    camShake.trauma = Math.min(1, camShake.trauma + amount);
+  },
   setAim: (p) => set({ aim: { ...get().aim, ...p } }),
   setNight: (night) => {
     set({ night });

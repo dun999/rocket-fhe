@@ -3,7 +3,7 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { Contrail, contrail } from "./Contrail";
 import { flip } from "./flipbook";
-import { fx, type Layer } from "./particles";
+import { CAP, fx, type Layer } from "./particles";
 import { simClock } from "../clock";
 
 /** Transient effects that are not particles: shockwave rings + flash lights. */
@@ -24,6 +24,13 @@ interface Flash {
   power: number;
 }
 export const transient = { rings: [] as Ring[], flashes: [] as Flash[] };
+
+/**
+ * The flying rocket's exhaust glow, written by the Launcher each frame. It shares FxLayer's one
+ * point light with the flashes: a light that appears or disappears changes the scene's light count,
+ * which makes three.js recompile every lit material (a multi-second freeze on the first shot).
+ */
+export const rocketGlow = { on: false, x: 0, y: 0, z: 0 };
 
 export function shockwave(at: THREE.Vector3Like, radius = 18, life = 0.9) {
   transient.rings.push({ x: at.x, y: Math.max(0.15, at.y * 0.05), z: at.z, start: simClock.now, life, radius });
@@ -113,7 +120,7 @@ export function FxLayer() {
       (mesh.material as THREE.MeshBasicMaterial).opacity = 0.5 * Math.pow(1 - t, 1.6);
     }
 
-    // flash light (strongest active flash)
+    // flash light (latest active flash), else the rocket's exhaust glow; always in the scene
     transient.flashes = transient.flashes.filter((f) => now - f.start < f.life);
     const light = lightRef.current!;
     const f = transient.flashes[transient.flashes.length - 1];
@@ -121,15 +128,20 @@ export function FxLayer() {
       const t = (now - f.start) / f.life;
       light.position.set(f.x, f.y, f.z);
       light.intensity = 9000 * f.power * Math.pow(1 - t, 2);
+      light.distance = 70;
+    } else if (rocketGlow.on) {
+      light.position.set(rocketGlow.x, rocketGlow.y, rocketGlow.z);
+      light.intensity = 60;
+      light.distance = 18;
     } else light.intensity = 0;
   });
 
   return (
     <group>
-      <instancedMesh ref={refs.puff} args={[geos.puff, mats.puff, 1400]} castShadow />
-      <instancedMesh ref={refs.glow} args={[geos.glow, mats.glow, 700]} />
-      <instancedMesh ref={refs.spark} args={[geos.spark, mats.spark, 500]} />
-      <instancedMesh ref={refs.debris} args={[geos.debris, mats.debris, 400]} castShadow />
+      <instancedMesh ref={refs.puff} args={[geos.puff, mats.puff, CAP.puff]} castShadow />
+      <instancedMesh ref={refs.glow} args={[geos.glow, mats.glow, CAP.glow]} />
+      <instancedMesh ref={refs.spark} args={[geos.spark, mats.spark, CAP.spark]} />
+      <instancedMesh ref={refs.debris} args={[geos.debris, mats.debris, CAP.debris]} castShadow />
       <Contrail />
       <primitive object={flip.group} />
       {Array.from({ length: RING_MAX }, (_, i) => (
