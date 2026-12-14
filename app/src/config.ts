@@ -1,5 +1,4 @@
-import type { Address } from "viem";
-import addresses from "./contracts/addresses.json";
+import { addressesFor } from "./lib/addresses";
 
 /** `local` = hardhat node + FHEVM mock (dev); `sepolia` = real Zama Protocol. */
 export const NETWORK: "local" | "sepolia" = (import.meta.env.VITE_NETWORK as "local" | "sepolia") ?? "local";
@@ -17,8 +16,7 @@ export const SEPOLIA_RPCS: readonly string[] = Array.from(
   ]),
 );
 
-const deployed = (addresses as Record<string, { SiegeGame: Address; RocketUSD: Address }>)[String(CHAIN_ID)];
-export const ADDRESSES = deployed ? { game: deployed.SiegeGame, token: deployed.RocketUSD } : undefined;
+export const ADDRESSES = addressesFor(CHAIN_ID);
 
 /** Poll interval for match state. */
 export const POLL_MS = NETWORK === "local" ? 900 : 2500;

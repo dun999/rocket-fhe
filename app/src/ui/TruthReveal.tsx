@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { sfx } from "../audio/sfx";
 import { ADDRESSES, EXPLORER } from "../config";
 import { fmtN, WINDOW_PCT } from "../lib/intel";
-import { EndReason, formatRusd, HINT_INFO, type MatchView, OBJECTS, seatOf, type ShotView, TOTAL_SHOTS } from "../lib/siege";
+import { EndReason, formatToken, HINT_INFO, type MatchView, OBJECTS, seatOf, type ShotView, TOKEN, TOTAL_SHOTS } from "../lib/siege";
 import type { KmsCheck } from "../lib/kms";
 import { verifyMatch } from "../lib/verify";
 import { mulberry32 } from "../scene/util";
@@ -142,9 +142,9 @@ function describe(m: MatchView, shots: ShotView[], truth: Truth | undefined, acc
 
   let reward: string;
   if (m.stake === 0n) reward = m.vsBot ? "Free match vs the FHE bot" : "Free match";
-  else if (tie) reward = `${formatRusd(m.stake)} rUSD returned to each player`;
-  else if (me >= 0) reward = winnerSeat === me ? `+${formatRusd(m.stake * 2n)} rUSD` : `−${formatRusd(m.stake)} rUSD stake`;
-  else reward = `${W.subj} takes ${formatRusd(m.stake * 2n)} rUSD`;
+  else if (tie) reward = `${formatToken(m.stake)} ${TOKEN} returned to each player`;
+  else if (me >= 0) reward = winnerSeat === me ? `+${formatToken(m.stake * 2n)} ${TOKEN}` : `−${formatToken(m.stake)} ${TOKEN} stake`;
+  else reward = `${W.subj} takes ${formatToken(m.stake * 2n)} ${TOKEN}`;
 
   return { word, tone, sentence, reward, winnerSeat, me, names };
 }

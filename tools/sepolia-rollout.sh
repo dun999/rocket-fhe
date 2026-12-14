@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One-shot Sepolia rollout:
 #   balance check → deploy → publish the source (Sourcify) → export ABIs, rules and addresses to the app
-#   → end-to-end matches on Sepolia: staked PvP, vs the FHE bot, and 1-click session play.
+#   → end-to-end matches on Sepolia: staked PvP (shield USDC, stake, cash out), vs the FHE bot, and 1-click session play.
 # Needs a funded Sepolia key in SEPOLIA_DEPLOYER_KEY (take it from your secret manager; never commit it):
 #   SEPOLIA_DEPLOYER_KEY=0x… bash tools/sepolia-rollout.sh
 set -euo pipefail
@@ -9,13 +9,8 @@ cd "$(dirname "$0")/.."
 k="${SEPOLIA_DEPLOYER_KEY//[[:space:]]/}"
 export SEPOLIA_DEPLOYER_KEY="0x${k#0x}"
 export SEPOLIA_RPC_URL="${SEPOLIA_RPC_URL:-https://ethereum-sepolia-rpc.publicnode.com}"
-# Keep the rUSD token this machine deployed before, so balances survive, even when a compiler setting
-# changed its bytecode (hardhat-deploy alone would deploy a new one). SIEGE_TOKEN picks another token.
-rec=contracts/deployments/sepolia/RocketUSD.json
-if [ -z "${SIEGE_TOKEN:-}" ] && [ -f "$rec" ]; then
-  SIEGE_TOKEN=$(node -p "require('./$rec').address")
-  export SIEGE_TOKEN
-fi
+# Stakes are in Zama's confidential USDC (cUSDCMock, from Zama's protocol registry); see
+# contracts/deploy/deploy.ts. SIEGE_TOKEN picks another ERC-7984 token.
 
 echo "== 1/5 deployer balance"
 (cd app && node --input-type=module -e '
@@ -29,7 +24,7 @@ console.log("deployer", a.address, formatEther(b), "ETH");
 if (b < parseEther("0.03")) { console.error("need at least ~0.03 Sepolia ETH (deploy + funding two test players)"); process.exit(3); }
 ')
 
-echo "== 2/5 deploy (token: ${SIEGE_TOKEN:-a new RocketUSD})"
+echo "== 2/5 deploy (token: ${SIEGE_TOKEN:-the Zama registry cUSDCMock})"
 (cd contracts && npx hardhat deploy --network sepolia --tags Siege)
 
 echo "== 3/5 publish the source code"

@@ -1,7 +1,7 @@
 {
   "name": "rocket-contracts",
   "private": true,
-  "description": "Rocket! game contracts: SiegeGame (FHE game logic) and RocketUSD (confidential ERC-7984 token)",
+  "description": "Rocket! game contracts: SiegeGame (FHE game logic), staking Zama's confidential USDC (ERC-7984)",
   "version": "2.0.0",
   "engines": {
     "node": ">=22",

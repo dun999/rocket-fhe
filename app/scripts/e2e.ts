@@ -10,7 +10,7 @@
  * Each player plays a "smart bisect" strategy driven only by their own decrypted hints,
  * so this also exercises user decryption, public-decryption relays and the final reveal.
  *
- *   E2E_TIER=0       free match (no tokens move); default 1 = 10 rUSD escrowed
+ *   E2E_TIER=0       free match (no tokens move); default 1 = 10 cUSDC escrowed
  *   E2E_MODE=bot     Alice plays the contract's FHE bot (free) instead of Bob
  *   E2E_SESSION=1    Alice registers a 1-click session key (with its signed consent) and plays through it
  *   E2E_RANDOM=N     local only: N matches with random powers (overshoots included), random timeouts
@@ -28,7 +28,7 @@ import { ViemProvider, ViemSigner } from "@zama-fhe/sdk/viem";
 import { node } from "@zama-fhe/sdk/node";
 import { zamaBackend, type FheBackend } from "../src/lib/fhe";
 import { mockBackend } from "../src/lib/mockFhe";
-import addresses from "../src/contracts/addresses.json" with { type: "json" };
+import { addressesFor } from "../src/lib/addresses";
 import {
   SiegeClient,
   Status,
@@ -36,10 +36,11 @@ import {
   HINT_INFO,
   EndReasonName,
   RULES,
-  formatRusd,
+  formatToken,
   OBJECTS,
   signSessionConsent,
   stakeLabel,
+  TOKEN,
   type MatchView,
 } from "../src/lib/siege";
 import { verifyMatch } from "../src/lib/verify";
@@ -49,8 +50,9 @@ const isLocal = network === "local";
 const chain = isLocal ? hardhatChain : sepoliaChain;
 const rpcUrl = isLocal ? "http://127.0.0.1:8545" : (process.env.SEPOLIA_RPC_URL ?? sepoliaFhe.network);
 const fheChain = { ...sepoliaFhe, network: rpcUrl } as const;
-const addr = (addresses as Record<string, { SiegeGame: Hex; RocketUSD: Hex }>)[String(chain.id)];
-if (!addr) throw new Error(`no deployment for chain ${chain.id}`);
+const found = addressesFor(chain.id);
+if (!found) throw new Error(`no deployment for chain ${chain.id}`);
+const addr = found;
 
 const MNEMONIC = "test test test test test test test test test test test junk"; // public hardhat test mnemonic
 const deployerKey = process.env.SEPOLIA_DEPLOYER_KEY as Hex | undefined;
@@ -96,7 +98,7 @@ async function makeBackend(walletClient: Wallet): Promise<FheBackend> {
 
 async function makeClient(i: number) {
   const walletClient = createWalletClient({ chain, transport: http(rpcUrl), account: accounts[i] });
-  return new SiegeClient(await makeBackend(walletClient), publicClient as any, walletClient as any, { game: addr.SiegeGame, token: addr.RocketUSD });
+  return new SiegeClient(await makeBackend(walletClient), publicClient as any, walletClient as any, addr);
 }
 
 /** Belief interval for D, updated from my own hints only. */
@@ -166,16 +168,14 @@ function choose(brain: Brain, rng: (() => number) | undefined, fixed: number | u
 
 async function playMatch(A: SiegeClient, Bc: SiegeClient, mode: Mode) {
   const { vsBot, tier } = mode;
-  const name = (a: string) => (a.toLowerCase() === addr.SiegeGame.toLowerCase() ? "Bot" : a.toLowerCase() === accounts[0].address.toLowerCase() ? "Alice" : "Bob");
-  log(`network=${network} game=${addr.SiegeGame} mode=${vsBot ? "vs bot" : `pvp tier ${tier}`}${mode.session ? " via session key" : ""}${mode.rng ? " (random)" : ""}`);
+  const name = (a: string) => (a.toLowerCase() === addr.game.toLowerCase() ? "Bot" : a.toLowerCase() === accounts[0].address.toLowerCase() ? "Alice" : "Bob");
+  log(`network=${network} game=${addr.game} mode=${vsBot ? "vs bot" : `pvp tier ${tier}`}${mode.session ? " via session key" : ""}${mode.rng ? " (random)" : ""}`);
 
   const stake = vsBot ? 0n : (await A.stakeTiers())[tier];
   if (stake > 0n) {
-    for (const c of [A, Bc]) {
-      const last = await c.lastDrip(c.account!);
-      if (last === 0n || BigInt(Math.floor(Date.now() / 1000)) > last + 3600n) await c.faucet();
-    }
-    log("faucet ok; Alice balance", formatRusd(await A.myBalance()), "rUSD");
+    // stakes are confidential USDC: mint test USDC and shield it (mint → approve → wrap) when short
+    for (const c of [A, Bc]) if ((await c.myBalance()) < stake) await c.shieldTestUsdc();
+    log("shielded; Alice balance", formatToken(await A.myBalance()), TOKEN);
   }
 
   // 1-click session: a throwaway key signs its consent locally; Alice registers + funds it in the same tx
@@ -189,7 +189,7 @@ async function playMatch(A: SiegeClient, Bc: SiegeClient, mode: Mode) {
     const stipend = parseEther(isLocal ? "0.02" : "0.005");
     const sesBal = await publicClient.getBalance({ address: sesAccount.address });
     const value = sesBal >= stipend / 2n ? 0n : stipend - sesBal;
-    grant = { address: sesAccount.address, expiry, sig: await signSessionConsent(sesWallet as any, accounts[0].address, expiry, addr.SiegeGame), value };
+    grant = { address: sesAccount.address, expiry, sig: await signSessionConsent(sesWallet as any, accounts[0].address, expiry, addr.game), value };
     A.setSession({ wallet: sesWallet as any, fhe: await makeBackend(sesWallet) });
   }
 
@@ -287,7 +287,23 @@ async function playMatch(A: SiegeClient, Bc: SiegeClient, mode: Mode) {
   await retry("recordTruth", () => A.recordTruth(m, shots));
   const anchored = await advance(A, id, (x) => x.truthRecorded);
   log(`truth anchored on-chain: ${anchored.truthRecorded} (defense ${anchored.revealedDefense})`);
-  if (stake > 0n) log("balances:", "Alice", formatRusd(await retry("balance", () => A.myBalance())), "| Bob", formatRusd(await retry("balance", () => Bc.myBalance())));
+  if (stake > 0n) {
+    log("balances:", "Alice", formatToken(await retry("balance", () => A.myBalance())), "| Bob", formatToken(await retry("balance", () => Bc.myBalance())));
+    // Alice unshields everything back to plain USDC: unwrap, Zama's KMS-signed decryption, finalizeUnwrap
+    A.setSession(undefined);
+    const before = await A.usdcBalance(A.account!);
+    const out = await A.cashOut();
+    if (!out) throw new Error("cash-out: no cUSDC balance");
+    // public RPCs are load-balanced: wait until the node we read from has seen the payout
+    let after = before;
+    for (let i = 0; i < 15 && after - before !== out.amount; i++) {
+      if (i) await new Promise((r) => setTimeout(r, 2000));
+      after = await A.usdcBalance(A.account!);
+    }
+    if (after - before !== out.amount) throw new Error(`cash-out paid ${after - before}, expected ${out.amount}`);
+    if (!out.kms?.ok) throw new Error(`cash-out proof failed the KMS check: ${JSON.stringify(out.kms)}`);
+    log(`Alice cashed out ${formatToken(out.amount)} USDC; the amount carried ${out.kms.valid}/${out.kms.total} KMS signatures`);
+  }
   A.setSession(undefined);
 }
 

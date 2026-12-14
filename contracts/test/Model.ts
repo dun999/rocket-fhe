@@ -4,7 +4,8 @@ import { expect } from "chai";
 import fc from "fast-check";
 import { ethers, fhevm } from "hardhat";
 import { FhevmType } from "@fhevm/hardhat-plugin";
-import { RocketUSD, SiegeGame } from "../types";
+import { SiegeGame } from "../types";
+import { deployStakeToken, shield } from "./helpers/stakeToken";
 
 /**
  * Stateful fuzzing: random sequences of actions by random actors — players, an outsider, and two
@@ -12,8 +13,8 @@ import { RocketUSD, SiegeGame } from "../types";
  * wallet as a session key with a forged consent. After EVERY action the invariants below must hold.
  * fast-check shrinks any failure to a minimal sequence. MODEL_RUNS=50 for a longer local run.
  *
- *   1. Money is conserved: the rUSD of every actor plus the game's escrow never changes in total.
- *   2. Nothing is stuck: when no staked match is in play, the game holds no rUSD.
+ *   1. Money is conserved: the cUSDC of every actor plus the game's escrow never changes in total.
+ *   2. Nothing is stuck: when no staked match is in play, the game holds no cUSDC.
  *   3. A finished match never changes again (status, winner, reason).
  *   4. Matches only move along the state machine's edges; at most 6 shots, at most 2 strikes;
  *      the opener is the joiner exactly when their call matched the revealed coin.
@@ -105,13 +106,13 @@ describe("Model: random action sequences keep every invariant", function () {
   });
 
   async function runSequence(cmds: Cmd[]) {
-    const token = (await (await ethers.getContractFactory("RocketUSD")).deploy()) as unknown as RocketUSD;
+    const { usdc, token } = await deployStakeToken();
     const game = (await (
       await ethers.getContractFactory("SiegeGame")
     ).deploy(await token.getAddress(), [0n, 10_000_000n, 50_000_000n, 100_000_000n])) as unknown as SiegeGame;
     const gameAddr = await game.getAddress();
     for (const s of signers.slice(0, 3)) {
-      await (await token.connect(s).faucet()).wait();
+      await shield(usdc, token, s);
       await (await token.connect(s).setOperator(gameAddr, 2n ** 47n)).wait();
     }
     const { chainId } = await ethers.provider.getNetwork();
@@ -255,7 +256,7 @@ describe("Model: random action sequences keep every invariant", function () {
       stats.set(c.t, st);
 
       // 1. money is conserved
-      expect(await total(), `rUSD created or destroyed after ${c.t}`).to.eq(supply);
+      expect(await total(), `cUSDC created or destroyed after ${c.t}`).to.eq(supply);
 
       const n = await matchCount();
       let stakedInPlay = false;

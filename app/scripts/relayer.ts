@@ -15,7 +15,7 @@ import { hardhat as hardhatChain, sepolia as sepoliaChain } from "viem/chains";
 import { ZamaSDK, createConfig, sepolia as sepoliaFhe } from "@zama-fhe/sdk";
 import { ViemProvider, ViemSigner } from "@zama-fhe/sdk/viem";
 import { node } from "@zama-fhe/sdk/node";
-import addresses from "../src/contracts/addresses.json" with { type: "json" };
+import { addressesFor } from "../src/lib/addresses";
 import { zamaBackend } from "../src/lib/fhe";
 import { mockBackend } from "../src/lib/mockFhe";
 import { isAlreadyDone, SiegeClient, StatusName } from "../src/lib/siege";
@@ -25,8 +25,9 @@ const isLocal = network === "local";
 const chain = isLocal ? hardhatChain : sepoliaChain;
 const rpcUrl = isLocal ? "http://127.0.0.1:8545" : process.env.SEPOLIA_RPC_URL ?? "https://ethereum-sepolia-rpc.publicnode.com";
 const fheChain = { ...sepoliaFhe, network: rpcUrl } as const;
-const addr = (addresses as Record<string, { SiegeGame: Hex; RocketUSD: Hex }>)[String(chain.id)];
-if (!addr) throw new Error(`no deployment for chain ${chain.id}`);
+const found = addressesFor(chain.id);
+if (!found) throw new Error(`no deployment for chain ${chain.id}`);
+const addr = found;
 
 const MNEMONIC = "test test test test test test test test test test test junk";
 const relayerKey = process.env.RELAYER_KEY as Hex | undefined;
@@ -55,9 +56,9 @@ async function main() {
         ),
       );
 
-  const client = new SiegeClient(fhe, publicClient as any, walletClient as any, { game: addr.SiegeGame, token: addr.RocketUSD });
+  const client = new SiegeClient(fhe, publicClient as any, walletClient as any, addr);
   const bal = await publicClient.getBalance({ address: account.address });
-  console.log(`relayer ${account.address} on ${network} (${formatEther(bal)} ETH) → SiegeGame ${addr.SiegeGame}`);
+  console.log(`relayer ${account.address} on ${network} (${formatEther(bal)} ETH) → SiegeGame ${addr.game}`);
 
   const inflight = new Set<string>();
   const scan = async () => {

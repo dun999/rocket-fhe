@@ -10,8 +10,8 @@ type Job = {
 };
 
 /**
- * Publishes the source of the deployed RocketUSD and SiegeGame on Sourcify (API v2; no key needed),
- * from this repo's compile and each deployment's creation transaction.
+ * Publishes the source of the deployed SiegeGame on Sourcify (API v2; no key needed), from this repo's
+ * compile and the deployment's creation transaction. (On Sepolia the stake token is Zama's own cUSDC.)
  *
  *   npx hardhat siege:verify --network sepolia
  *
@@ -23,7 +23,7 @@ task("siege:verify", "Publish the deployed contracts' source code on Sourcify").
   if (chainId === 31337) throw new Error("run this with --network sepolia");
   await hre.run("compile", { quiet: true });
 
-  for (const name of ["RocketUSD", "SiegeGame"]) {
+  for (const name of ["SiegeGame"]) {
     const d = await hre.deployments.getOrNull(name);
     if (!d) continue;
     const link = `https://repo.sourcify.dev/${chainId}/${d.address}`;

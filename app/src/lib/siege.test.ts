@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Address } from "viem";
-import { formatRusd, seatOf, type MatchView } from "./siege";
+import { formatToken, seatOf, type MatchView } from "./siege";
 
-describe("formatRusd (6 decimals)", () => {
+describe("formatToken (6 decimals)", () => {
   it.each([
     [0n, "0"],
     [1n, "0.000001"],
@@ -10,7 +10,7 @@ describe("formatRusd (6 decimals)", () => {
     [1_500_000n, "1.5"],
     [10_000_000n, "10"],
     [123_456_789n, "123.456789"],
-  ])("%s → %s", (v, s) => expect(formatRusd(v)).toBe(s));
+  ])("%s → %s", (v, s) => expect(formatToken(v)).toBe(s));
 });
 
 describe("seatOf", () => {

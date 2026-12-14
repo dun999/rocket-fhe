@@ -3,10 +3,10 @@ import { time } from "@nomicfoundation/hardhat-network-helpers";
 import { expect } from "chai";
 import { ethers, fhevm } from "hardhat";
 import { FhevmType } from "@fhevm/hardhat-plugin";
-import { RocketUSD, SiegeGame } from "../types";
+import { ConfidentialUSDCMock, SiegeGame, USDCMock } from "../types";
+import { deployStakeToken, GRANT, shield } from "./helpers/stakeToken";
 
-const STAKE = 10_000_000n; // 10 rUSD (tier 1; tier 0 is free)
-const FAUCET = 1_000_000_000n; // 1,000 rUSD
+const STAKE = 10_000_000n; // 10 cUSDC (tier 1; tier 0 is free)
 
 enum Status {
   None,
@@ -34,7 +34,7 @@ const RELAY_TIMEOUT = 86_400;
 
 describe("SiegeGame", function () {
   let alice: HardhatEthersSigner, bob: HardhatEthersSigner, carol: HardhatEthersSigner;
-  let token: RocketUSD, game: SiegeGame;
+  let usdc: USDCMock, token: ConfidentialUSDCMock, game: SiegeGame;
   let tokenAddr: string, gameAddr: string;
 
   before(function () {
@@ -43,7 +43,7 @@ describe("SiegeGame", function () {
 
   beforeEach(async () => {
     [, alice, bob, carol] = await ethers.getSigners();
-    token = (await (await ethers.getContractFactory("RocketUSD")).deploy()) as unknown as RocketUSD;
+    ({ usdc, token } = await deployStakeToken());
     tokenAddr = await token.getAddress();
     game = (await (
       await ethers.getContractFactory("SiegeGame")
@@ -51,7 +51,7 @@ describe("SiegeGame", function () {
     gameAddr = await game.getAddress();
     const until = 2n ** 47n;
     for (const s of [alice, bob]) {
-      await (await token.connect(s).faucet()).wait();
+      await shield(usdc, token, s);
       await (await token.connect(s).setOperator(gameAddr, until)).wait();
     }
     await (await token.connect(carol).setOperator(gameAddr, until)).wait();
@@ -197,8 +197,8 @@ describe("SiegeGame", function () {
     const id = await startMatch();
     const m = await game.getMatch(id);
     expect(Number(m.status)).to.eq(Status.Active);
-    expect(await balanceOf(alice)).to.eq(FAUCET - STAKE);
-    expect(await balanceOf(bob)).to.eq(FAUCET - STAKE);
+    expect(await balanceOf(alice)).to.eq(GRANT - STAKE);
+    expect(await balanceOf(bob)).to.eq(GRANT - STAKE);
     const d = await defenseOf(id);
     expect(d).to.be.gte(10_000n).and.lte(100_000n);
     // the defense is NOT readable by either player
@@ -208,13 +208,13 @@ describe("SiegeGame", function () {
   it("cancels and refunds when the joiner has no funds (ERC-7984 transfers 0 silently)", async () => {
     await (await game.connect(alice).createMatch(1)).wait();
     const id = await game.matchCount();
-    await (await game.connect(carol).joinMatch(id, true)).wait(); // carol never used the faucet
+    await (await game.connect(carol).joinMatch(id, true)).wait(); // carol holds no cUSDC
     const { values } = await relayPending(id);
     expect(values[0]).to.eq(false);
     const after = await game.getMatch(id);
     expect(Number(after.status)).to.eq(Status.Cancelled);
     expect(Number(after.endReason)).to.eq(EndReason.Unfunded);
-    expect(await balanceOf(alice)).to.eq(FAUCET);
+    expect(await balanceOf(alice)).to.eq(GRANT);
   });
 
   it("rejects a forged funding result, a forged coin and a stale relay", async () => {
@@ -268,7 +268,7 @@ describe("SiegeGame", function () {
     const id = await game.matchCount();
     await expect(game.connect(bob).cancelOpen(id)).to.be.revertedWithCustomError(game, "NotCreator");
     await (await game.connect(alice).cancelOpen(id)).wait();
-    expect(await balanceOf(alice)).to.eq(FAUCET);
+    expect(await balanceOf(alice)).to.eq(GRANT);
     await expect(game.connect(alice).joinMatch(id, true)).to.be.revertedWithCustomError(game, "BadStatus");
   });
 
@@ -309,8 +309,8 @@ describe("SiegeGame", function () {
     expect(Number(m.status)).to.eq(Status.Settled);
     expect(Number(m.endReason)).to.eq(EndReason.Destroyed);
     expect(m.winner).to.eq(opener.address);
-    expect(await balanceOf(opener)).to.eq(FAUCET + STAKE);
-    expect(await balanceOf(replier)).to.eq(FAUCET - STAKE);
+    expect(await balanceOf(opener)).to.eq(GRANT + STAKE);
+    expect(await balanceOf(replier)).to.eq(GRANT - STAKE);
   });
 
   it("a destroying reply wins when it is closer to D; the farther destroy loses", async () => {
@@ -348,8 +348,8 @@ describe("SiegeGame", function () {
     const m = await game.getMatch(id);
     expect(Number(m.endReason)).to.eq(EndReason.Tie);
     expect(m.winner).to.eq(ethers.ZeroAddress);
-    expect(await balanceOf(alice)).to.eq(FAUCET);
-    expect(await balanceOf(bob)).to.eq(FAUCET);
+    expect(await balanceOf(alice)).to.eq(GRANT);
+    expect(await balanceOf(bob)).to.eq(GRANT);
   });
 
   it("the replier destroying first wins at once, with no reply for the opener", async () => {
@@ -516,8 +516,8 @@ describe("SiegeGame", function () {
     expect(Number(m.status)).to.eq(Status.Settled);
     expect(Number(m.endReason)).to.eq(EndReason.Points);
     expect(m.winner).to.eq(first.address);
-    expect(await balanceOf(first)).to.eq(FAUCET + STAKE);
-    expect(await balanceOf(second)).to.eq(FAUCET - STAKE);
+    expect(await balanceOf(first)).to.eq(GRANT + STAKE);
+    expect(await balanceOf(second)).to.eq(GRANT - STAKE);
   });
 
   it("a tie refunds both players", async () => {
@@ -527,8 +527,8 @@ describe("SiegeGame", function () {
     const m = await game.getMatch(id);
     expect(Number(m.endReason)).to.eq(EndReason.Tie);
     expect(m.winner).to.eq(ethers.ZeroAddress);
-    expect(await balanceOf(alice)).to.eq(FAUCET);
-    expect(await balanceOf(bob)).to.eq(FAUCET);
+    expect(await balanceOf(alice)).to.eq(GRANT);
+    expect(await balanceOf(bob)).to.eq(GRANT);
   });
 
   it("timeouts burn turns; two in a row forfeit the match", async () => {
@@ -545,7 +545,7 @@ describe("SiegeGame", function () {
     expect(Number(m.status)).to.eq(Status.Settled);
     expect(Number(m.endReason)).to.eq(EndReason.Forfeit);
     expect(m.winner).to.eq(fast.address);
-    expect(await balanceOf(fast)).to.eq(FAUCET + STAKE);
+    expect(await balanceOf(fast)).to.eq(GRANT + STAKE);
   });
 
   it("firing resets the strike counter", async () => {
@@ -609,12 +609,12 @@ describe("SiegeGame", function () {
     m = await game.getMatch(id);
     expect(Number(m.endReason)).to.eq(EndReason.Destroyed);
     expect(m.winner).to.eq(s.address);
-    expect(await balanceOf(alice)).to.eq(FAUCET);
-    expect(await balanceOf(bob)).to.eq(FAUCET);
+    expect(await balanceOf(alice)).to.eq(GRANT);
+    expect(await balanceOf(bob)).to.eq(GRANT);
   });
 
   it("a free match can be withdrawn and played to a tie without any token transfers", async () => {
-    await (await game.connect(carol).createMatch(0)).wait(); // carol has no rUSD at all
+    await (await game.connect(carol).createMatch(0)).wait(); // carol has no cUSDC at all
     let id = await game.matchCount();
     await (await game.connect(carol).cancelOpen(id)).wait();
     expect(Number((await game.getMatch(id)).status)).to.eq(Status.Cancelled);
@@ -623,7 +623,7 @@ describe("SiegeGame", function () {
     const d = await defenseOf(id);
     for (let i = 0; i < 6; i++) await fire(id, (d * 45n) / 100n);
     expect(Number((await game.getMatch(id)).endReason)).to.eq(EndReason.Tie);
-    expect(await balanceOf(alice)).to.eq(FAUCET);
+    expect(await balanceOf(alice)).to.eq(GRANT);
   });
 
   // ───────────── vs the FHE bot ─────────────
@@ -818,7 +818,7 @@ describe("SiegeGame", function () {
 
     const settled = await game.getMatch(stakedId);
     expect(settled.winner).to.eq(owner.address);
-    expect(await balanceOf(owner)).to.eq(FAUCET + STAKE);
+    expect(await balanceOf(owner)).to.eq(GRANT + STAKE);
 
     // Free PvP match can be created AND joined purely by session keys
     await (await game.connect(sesA).createMatch(0)).wait();
@@ -921,7 +921,7 @@ describe("SiegeGame", function () {
     await (await game.connect(alice).registerSession(aliceSession.address, expiry, forAlice)).wait();
     expect(await game.activeSession(alice.address)).to.eq(aliceSession.address);
     await (await game.connect(alice).cancelOpen(id)).wait();
-    expect(await balanceOf(alice)).to.eq(FAUCET);
+    expect(await balanceOf(alice)).to.eq(GRANT);
   });
 
   it("session edge cases: zero key, past expiry, a session key cannot own a session, swapping keys frees the old one", async () => {
@@ -997,8 +997,8 @@ describe("SiegeGame", function () {
     const after = await game.getMatch(id);
     expect(Number(after.status)).to.eq(Status.Cancelled);
     expect(Number(after.endReason)).to.eq(EndReason.Stalled);
-    expect(await balanceOf(alice)).to.eq(FAUCET);
-    expect(await balanceOf(bob)).to.eq(FAUCET);
+    expect(await balanceOf(alice)).to.eq(GRANT);
+    expect(await balanceOf(bob)).to.eq(GRANT);
     await expect(game.connect(carol).abortStuck(id)).to.be.revertedWithCustomError(game, "NotStalled");
   });
 
@@ -1018,8 +1018,8 @@ describe("SiegeGame", function () {
     await (await game.connect(carol).abortStuck(id)).wait();
     const m = await game.getMatch(id);
     expect(Number(m.endReason)).to.eq(EndReason.Stalled);
-    expect(await balanceOf(alice)).to.eq(FAUCET);
-    expect(await balanceOf(bob)).to.eq(FAUCET);
+    expect(await balanceOf(alice)).to.eq(GRANT);
+    expect(await balanceOf(bob)).to.eq(GRANT);
     expect(await fhevm.publicDecryptEuint(FhevmType.euint32, m.defense)).to.eq(d);
     const shots = await game.getShots(id);
     expect(await fhevm.publicDecryptEuint(FhevmType.euint32, shots[0].power)).to.eq(d / 2n);
@@ -1041,7 +1041,7 @@ describe("SiegeGame", function () {
     const m = await game.getMatch(id);
     expect(Number(m.status)).to.eq(Status.Cancelled);
     expect(Number(m.endReason)).to.eq(EndReason.Stalled);
-    expect(await balanceOf(alice)).to.eq(FAUCET);
+    expect(await balanceOf(alice)).to.eq(GRANT);
     // the opener fired 3 × 45 % (+40 each), the replier 2
     const seat0 = Number(f.opener) === 0 ? 220n : 180n;
     expect(await fhevm.publicDecryptEuint(FhevmType.euint16, m.scores[0])).to.eq(seat0);
@@ -1088,11 +1088,32 @@ describe("SiegeGame", function () {
     await (await game.recordTruth(id, d, powers, proof)).wait();
   });
 
-  it("the rUSD faucet drips once per hour", async () => {
-    await expect(token.connect(alice).faucet()).to.be.revertedWithCustomError(token, "FaucetCooldown");
-    await time.increase(3600);
-    await (await token.connect(alice).faucet()).wait();
-    expect(await balanceOf(alice)).to.eq(2n * FAUCET);
+  it("stakes are Zama's confidential USDC: the winner cashes out to plain USDC through a KMS-signed decryption", async () => {
+    const id = await startMatch();
+    const d = await defenseOf(id);
+    const { opener, replier } = await seats(id);
+    await fire(id, d);
+    await fire(id, d / 2n); // the reply falls short: the opener wins both stakes
+    expect((await game.getMatch(id)).winner).to.eq(opener.address);
+
+    // unwrap the whole encrypted balance: the wrapper burns it and marks the burnt amount public
+    const balance = await token.confidentialBalanceOf(opener.address);
+    const rc = (await (
+      await token.connect(opener)["unwrap(address,address,bytes32)"](opener.address, opener.address, balance)
+    ).wait())!;
+    const requested = rc.logs.map((l) => token.interface.parseLog(l)).find((e) => e?.name === "UnwrapRequested")!;
+    const request = requested.args.unwrapRequestId as string;
+    expect(await balanceOf(opener)).to.eq(0n);
+
+    // the USDC is paid only against Zama's signatures on the clear amount: a forged amount fails
+    const r = await fhevm.publicDecrypt([request]);
+    const amount = r.clearValues[request as `0x${string}`] as bigint;
+    expect(amount).to.eq(GRANT + STAKE);
+    await expect(token.finalizeUnwrap(request, amount + 1n, r.decryptionProof)).to.be.reverted;
+    await (await token.connect(carol).finalizeUnwrap(request, amount, r.decryptionProof)).wait(); // anyone can finalize
+    expect(await usdc.balanceOf(opener.address)).to.eq(GRANT + STAKE);
+    expect(await usdc.balanceOf(replier.address)).to.eq(0n);
+    await expect(token.finalizeUnwrap(request, amount, r.decryptionProof)).to.be.reverted; // only once
   });
 
   it("lobby views: rules version, stake tiers, bot address, newest matches first", async () => {

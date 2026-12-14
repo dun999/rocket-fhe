@@ -150,7 +150,7 @@ export function SiegeProvider({ children }: { children: ReactNode }) {
     if (!addresses) return;
     let alive = true;
     let created: FheBackend | undefined;
-    // Combine SiegeGame + RocketUSD into one EIP-712 permit when using the owner wallet
+    // Combine SiegeGame + the cUSDC token into one EIP-712 permit when using the owner wallet
     makeBackend(wallet, [addresses.game, addresses.token]).then(
       (fhe) => {
         if (!alive) {

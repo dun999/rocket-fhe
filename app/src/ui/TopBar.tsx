@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useAccount, useConnect, useDisconnect, useSwitchChain } from "wagmi";
 import { sfx } from "../audio/sfx";
 import { NETWORK } from "../config";
-import { formatRusd } from "../lib/siege";
+import { formatToken, TEST_GRANT, TOKEN } from "../lib/siege";
 import { useGame, type GfxQuality, type Page } from "../state/store";
 import { formatEthShort } from "../web3/session";
 import { useSiege } from "../web3/SiegeProvider";
@@ -54,50 +54,77 @@ function Balance() {
   const bal = balState.account === account ? balState.value : undefined;
   if (bal === undefined)
     return (
-      <button className="chip" onClick={load} disabled={busy} title="Your rUSD balance is encrypted on-chain. Click to decrypt.">
-        <Lock size={10} /> {busy ? "…" : "rUSD"}
+      <button className="chip" onClick={load} disabled={busy} title={`Your ${TOKEN} balance (Zama's confidential USDC) is encrypted on-chain. Click to decrypt.`}>
+        <Lock size={10} /> {busy ? "…" : TOKEN}
       </button>
     );
   return (
-    <button className="chip mono" onClick={load} title="Encrypted ERC-7984 balance, decrypted only for you. Click to refresh.">
-      <span style={{ color: "var(--yellow)" }}>●</span>
-      {busy ? "…" : formatRusd(bal)} rUSD
+    <>
+      <button className="chip mono" onClick={load} title="Encrypted ERC-7984 balance, decrypted only for you. Click to refresh.">
+        <span style={{ color: "var(--yellow)" }}>●</span>
+        {busy ? "…" : formatToken(bal)} {TOKEN}
+      </button>
+      <CashOut balance={bal} />
+    </>
+  );
+}
+
+/** Mint test USDC and shield it into cUSDC with Zama's wrapper (three wallet confirmations). */
+function GetTokens() {
+  const { client, account } = useSiege();
+  const toast = useGame((s) => s.toast);
+  const [step, setStep] = useState<0 | 1 | 2 | 3>(0);
+  if (!account) return null;
+  const label = ["", "Minting USDC 1/3…", "Approving 2/3…", "Shielding 3/3…"][step];
+  return (
+    <button
+      className="chip"
+      disabled={!client || step > 0}
+      title={`Mint 1,000 test USDC (Zama's Sepolia USDC mock) and shield it into ${TOKEN}, Zama's confidential USDC: mint, approve, wrap.`}
+      onClick={async () => {
+        if (!client) return;
+        setStep(1);
+        try {
+          await client.shieldTestUsdc(TEST_GRANT, setStep);
+          toast("success", `${formatToken(TEST_GRANT)} USDC shielded into ${TOKEN}: your balance is now encrypted on-chain.`);
+          requestBalanceRefresh();
+        } catch (e) {
+          toast("error", errText(e));
+        } finally {
+          setStep(0);
+        }
+      }}
+    >
+      {step > 0 ? label : `+1K ${TOKEN}`}
     </button>
   );
 }
 
-function Faucet() {
+/**
+ * Unshield the whole cUSDC balance back to plain USDC. The amount becomes public (it is paid out as
+ * an ordinary ERC-20 transfer), decrypted by Zama's KMS, whose signatures are checked here and by the
+ * wrapper. An interrupted cash-out is finished from here too.
+ */
+function CashOut({ balance }: { balance: bigint }) {
   const { client, account } = useSiege();
   const toast = useGame((s) => s.toast);
-  const [drip, setDrip] = useState<{ account?: string; next: number }>({ next: 0 });
   const [busy, setBusy] = useState(false);
-  const now = useNow(1000);
-  useEffect(() => {
-    if (!client || !account) return;
-    let alive = true;
-    client.lastDrip(account).then(
-      (t) => alive && setDrip({ account, next: t > 0n ? Number(t) * 1000 + 3600_000 : 0 }),
-      () => {},
-    );
-    return () => {
-      alive = false;
-    };
-  }, [client, account]);
-  if (!account) return null;
-  const next = drip.account === account ? drip.next : 0;
-  const wait = Math.max(0, next - now);
+  const pending = client?.pendingCashOut() ?? null;
+  if (!account || (balance === 0n && !pending)) return null;
   return (
     <button
       className="chip"
-      disabled={busy || wait > 0}
-      title="Mint 1,000 test rUSD (confidential token). Once per hour."
+      disabled={!client || busy}
+      title={`Unshield your whole ${TOKEN} balance to plain USDC. The amount becomes public: Zama's KMS decrypts it, and the wrapper pays it out only against their signatures.`}
       onClick={async () => {
         if (!client) return;
         setBusy(true);
         try {
-          await client.faucet();
-          setDrip({ account, next: Date.now() + 3600_000 });
-          toast("success", "1,000 rUSD minted to your wallet — amount encrypted on-chain.");
+          const out = pending ? await client.finishCashOut(pending) : await client.cashOut();
+          if (out) {
+            const kms = out.kms?.ok ? ` · ${out.kms.valid} of ${out.kms.total} KMS nodes signed ✓` : "";
+            toast("success", `Cashed out ${formatToken(out.amount)} USDC to your wallet${kms}`);
+          }
           requestBalanceRefresh();
         } catch (e) {
           toast("error", errText(e));
@@ -106,7 +133,7 @@ function Faucet() {
         }
       }}
     >
-      {busy ? "Minting…" : wait > 0 ? `Faucet ${Math.ceil(wait / 60000)}m` : "+1K rUSD"}
+      {busy ? "Cashing out…" : pending ? "Finish cash-out" : "→ USDC"}
     </button>
   );
 }
@@ -427,7 +454,7 @@ export function TopBar() {
           <i />
           {NETWORK === "local" ? "LOCAL" : "SEPOLIA"}
         </span>
-        <Faucet />
+        <GetTokens />
         <Balance />
         <SessionPill />
         <Wallet />

@@ -3,7 +3,8 @@ import { time } from "@nomicfoundation/hardhat-network-helpers";
 import { expect } from "chai";
 import { ethers, fhevm } from "hardhat";
 import { FhevmType } from "@fhevm/hardhat-plugin";
-import { RocketUSD, SiegeGame } from "../types";
+import { ConfidentialUSDCMock, SiegeGame, USDCMock } from "../types";
+import { deployStakeToken, shield } from "./helpers/stakeToken";
 
 /**
  * Who can decrypt what, and when — checked against the FHEVM access-control list (ACL) itself,
@@ -35,7 +36,7 @@ type Access = Record<Viewer, boolean>;
 
 describe("Confidentiality: who can decrypt each hidden value, phase by phase", function () {
   let alice: HardhatEthersSigner, bob: HardhatEthersSigner, carol: HardhatEthersSigner, session: HardhatEthersSigner;
-  let token: RocketUSD, game: SiegeGame, gameAddr: string;
+  let usdc: USDCMock, token: ConfidentialUSDCMock, game: SiegeGame, gameAddr: string;
   let acl: InstanceType<typeof ethers.Contract>;
 
   before(function () {
@@ -44,13 +45,13 @@ describe("Confidentiality: who can decrypt each hidden value, phase by phase", f
 
   beforeEach(async () => {
     [, alice, bob, carol, session] = await ethers.getSigners();
-    token = (await (await ethers.getContractFactory("RocketUSD")).deploy()) as unknown as RocketUSD;
+    ({ usdc, token } = await deployStakeToken());
     game = (await (
       await ethers.getContractFactory("SiegeGame")
     ).deploy(await token.getAddress(), [0n, 10_000_000n, 50_000_000n, 100_000_000n])) as unknown as SiegeGame;
     gameAddr = await game.getAddress();
     for (const s of [alice, bob]) {
-      await (await token.connect(s).faucet()).wait();
+      await shield(usdc, token, s);
       await (await token.connect(s).setOperator(gameAddr, 2n ** 47n)).wait();
     }
     const meta = (await ethers.provider.send("fhevm_relayer_metadata", [])) as { ACLAddress: string };
@@ -238,5 +239,26 @@ describe("Confidentiality: who can decrypt each hidden value, phase by phase", f
     await expectAccess("bot belief lo (after learning)", lo1, ["game"]);
     await expectAccess("bot belief hi (after learning)", hi1, ["game"]);
     await expectAccess("alice's shot hint", (await game.getShots(id))[0].hint, ["alice", "game"]);
+  });
+  // ───────────── the stake token ─────────────
+
+  it("stakes in cUSDC: each balance is private to its holder; a cash-out makes only the cashed-out amount public", async () => {
+    await expectAccess("alice's cUSDC balance", await token.confidentialBalanceOf(alice.address), ["alice"]);
+    await expectAccess("bob's cUSDC balance", await token.confidentialBalanceOf(bob.address), ["bob"]);
+
+    // alice unshields 400 of her 1,000: the burnt amount becomes public, so the wrapper can pay it out
+    const tokenAddr = await token.getAddress();
+    const enc = await fhevm.createEncryptedInput(tokenAddr, alice.address).add64(400_000_000n).encrypt();
+    const rc = (await (
+      await token
+        .connect(alice)
+        ["unwrap(address,address,bytes32,bytes)"](alice.address, alice.address, enc.handles[0], enc.inputProof)
+    ).wait())!;
+    const requested = rc.logs.map((l) => token.interface.parseLog(l)).find((e) => e?.name === "UnwrapRequested")!;
+    await expectAccess("cash-out amount", requested.args.unwrapRequestId as string, ["alice", "public"]);
+    await expectAccess("alice's balance after the cash-out", await token.confidentialBalanceOf(alice.address), [
+      "alice",
+    ]);
+    await expectAccess("bob's balance", await token.confidentialBalanceOf(bob.address), ["bob"]);
   });
 });

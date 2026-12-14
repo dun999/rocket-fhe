@@ -1,7 +1,8 @@
 # Rocket! contracts
 
-`SiegeGame.sol` (the game, on Zama FHEVM) and `RocketUSD.sol` (a confidential ERC-7984 test token). Setup, the file map
-and how everything fits together are in the [main README](../README.md).
+`SiegeGame.sol` (the game, on Zama FHEVM), staking Zama's confidential USDC (cUSDC, ERC-7984); `mocks/` holds local
+stand-ins for Zama's Sepolia USDC and cUSDC. Setup, the file map and how everything fits together are in the
+[main README](../README.md).
 
 ```bash
 npx hardhat node                                  # local chain with Zama's mock; deploys automatically

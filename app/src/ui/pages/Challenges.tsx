@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { formatRusd, OBJECTS, stakeLabel, Status, TOTAL_SHOTS } from "../../lib/siege";
+import { formatToken, OBJECTS, stakeLabel, Status, TOKEN, TOTAL_SHOTS } from "../../lib/siege";
 import { useGame } from "../../state/store";
 import { useSiege } from "../../web3/SiegeProvider";
 import { CoinCall, short } from "../common";
@@ -48,8 +48,8 @@ export function ChallengesPage() {
                       <span className="ticket-id-hex">#{String(m.id)}</span>
                     </div>
                     <div className="ticket-stake">
-                      {m.stake === 0n ? "FREE" : formatRusd(m.stake)}
-                      {m.stake > 0n && <small>rUSD</small>}
+                      {m.stake === 0n ? "FREE" : formatToken(m.stake)}
+                      {m.stake > 0n && <small>{TOKEN}</small>}
                     </div>
                     <div className="ticket-perf" />
                     <div className="ticket-meta">HOST · {short(m.players[0])}</div>

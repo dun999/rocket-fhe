@@ -282,7 +282,7 @@ contract SiegeGame is ZamaEthereumConfig, EIP712 {
 
     /// @notice Authorize an ephemeral session key to fire shots, decrypt private hints, and start
     ///         free matches on behalf of `msg.sender`. Staked matches still require `msg.sender`
-    ///         directly so a session key can never move rUSD stakes. Any `msg.value` is forwarded
+    ///         directly so a session key can never move stakes. Any `msg.value` is forwarded
     ///         to `session` to cover gas.
     /// @param session The session key's address.
     /// @param expiry When the session stops working (at most MAX_SESSION_TTL from now).

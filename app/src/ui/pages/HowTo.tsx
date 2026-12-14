@@ -66,7 +66,7 @@ export function HowToPage() {
               </div>
               <h3>3 Shots Each. Equal Turns.</h3>
               <p>
-                Fight the <b>on-chain FHE Bot</b> free, or duel another player for free or an encrypted <b>rUSD</b> stake. Alternate
+                Fight the <b>on-chain FHE Bot</b> free, or duel another player for free or an encrypted stake in <b>cUSDC</b>, Zama's confidential USDC. Alternate
                 turns choosing secret power from <b>1,000</b> to <b>100,000</b>. An encrypted <b>Zama coin flip</b> picks who opens,
                 and a destroy only counts after the reply shot, so going first is no edge.
               </p>

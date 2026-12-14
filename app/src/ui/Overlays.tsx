@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { sfx } from "../audio/sfx";
-import { EndReason, EndReasonName, formatRusd, HINT_INFO, seatOf, Status } from "../lib/siege";
+import { EndReason, EndReasonName, formatToken, HINT_INFO, seatOf, Status, TOKEN } from "../lib/siege";
 import { fmtN } from "../lib/intel";
 import { useGame } from "../state/store";
 import { syncNow } from "../state/sync";
@@ -39,7 +39,7 @@ export function VerdictOverlay() {
   } else if (phase === "destroyed") {
     big = { text: "DESTROYED!", cls: "win" };
     if (playing.index % 2 === 1 && shots[playing.index - 1]?.destroyed) small = { text: "Both broke it · the shot closer to the defense wins" };
-    else if (m.stake > 0n) small = { text: `${who === "You" ? "You take" : `${who} takes`} ${formatRusd(m.stake * 2n)} rUSD` };
+    else if (m.stake > 0n) small = { text: `${who === "You" ? "You take" : `${who} takes`} ${formatToken(m.stake * 2n)} ${TOKEN}` };
     else if (m.vsBot) small = { text: who === "You" ? "You beat the FHE bot!" : "Bot found the window first." };
   }
   if (!big && !small) return null;
@@ -224,7 +224,7 @@ export function WaitingRoom() {
                 </>
               ) : (
                 <>
-                  Stake <b>{formatRusd(m.stake)} rUSD</b> each · winner takes <b>{formatRusd(m.stake * 2n)} rUSD</b>
+                  Stake <b>{formatToken(m.stake)} {TOKEN}</b> each · winner takes <b>{formatToken(m.stake * 2n)} {TOKEN}</b>
                 </>
               )}
             </p>
@@ -298,7 +298,7 @@ export function WaitingRoom() {
                 }}
               >
                 <span>
-                  {!account ? (wrongChain ? "Switch Network" : "Connect Wallet") : busy ? "Joining…" : m.stake === 0n ? "Accept Free Duel ▶" : `Stake ${formatRusd(m.stake)} rUSD & Join ▶`}
+                  {!account ? (wrongChain ? "Switch Network" : "Connect Wallet") : busy ? "Joining…" : m.stake === 0n ? "Accept Free Duel ▶" : `Stake ${formatToken(m.stake)} ${TOKEN} & Join ▶`}
                 </span>
               </button>
               </>

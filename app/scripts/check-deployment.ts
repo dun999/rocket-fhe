@@ -35,9 +35,9 @@ async function main() {
   check(chainId === CHAIN, `RPC answers on Sepolia (chain ${chainId})`);
 
   type Deployed = { address: Address; runtimeCodeHash: Hex };
-  const rec = (deployments as unknown as Record<string, { SiegeGame: Deployed; RocketUSD: Deployed }>)[String(CHAIN)]!;
+  const rec = (deployments as unknown as Record<string, { SiegeGame: Deployed; ConfidentialUSDC: Deployed & { underlying: Address } }>)[String(CHAIN)]!;
   const app = (addresses as Record<string, Record<string, Address>>)[String(CHAIN)]!;
-  for (const name of ["SiegeGame", "RocketUSD"] as const) {
+  for (const name of ["SiegeGame", "ConfidentialUSDC"] as const) {
     const d = rec[name];
     const code = await publicClient.getCode({ address: d.address });
     check(!!code && keccak256(code) === d.runtimeCodeHash, `${name} at ${d.address} runs the recorded code`);
@@ -57,7 +57,7 @@ async function main() {
       } as any),
     ),
   );
-  const client = new SiegeClient(fhe, publicClient as any, walletClient as any, { game: rec.SiegeGame.address, token: rec.RocketUSD.address });
+  const client = new SiegeClient(fhe, publicClient as any, walletClient as any, { game: rec.SiegeGame.address, token: rec.ConfidentialUSDC.address, usdc: rec.ConfidentialUSDC.underlying });
 
   const version = await client.rulesVersion();
   check(version === RULES.RULES_VERSION, `contract rules v${version}, app built for v${RULES.RULES_VERSION}`);

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { sfx } from "../../audio/sfx";
-import { formatRusd, stakeLabel } from "../../lib/siege";
+import { formatToken, stakeLabel, TOKEN } from "../../lib/siege";
 import { useGame } from "../../state/store";
 import { formatEthShort } from "../../web3/session";
 import { useSiege } from "../../web3/SiegeProvider";
@@ -134,7 +134,7 @@ function QuickMatch({ onClose }: { onClose: () => void }) {
               <p>
                 {wrongChain
                   ? "Your wallet is on another network. Switch to the game network to deploy."
-                  : "Connect a wallet to launch. Bot and free matches need no rUSD — just a little Sepolia ETH for gas. For staked matches, claim 1,000 test rUSD from the top bar."}
+                  : "Connect a wallet to launch. Bot and free matches need no tokens, just a little Sepolia ETH for gas. For staked matches, get 1,000 cUSDC (Zama's confidential USDC) from the top bar."}
               </p>
               <div className="qm-actions">
                 <ConnectButton big />
@@ -163,8 +163,8 @@ function QuickMatch({ onClose }: { onClose: () => void }) {
                   const n = open.filter((m) => m.stake === t).length;
                   return (
                     <button key={i} role="radio" aria-checked={tier === i} className={`stake-tier${t === 0n ? " free" : ""}`} onClick={() => (sfx.click(), setTier(i))}>
-                      <b>{t === 0n ? "FREE" : formatRusd(t)}</b>
-                      <span>{t === 0n ? "0 rUSD" : "rUSD"}</span>
+                      <b>{t === 0n ? "FREE" : formatToken(t)}</b>
+                      <span>{t === 0n ? `0 ${TOKEN}` : TOKEN}</span>
                       {n > 0 && <i className="stake-badge">{n}</i>}
                     </button>
                   );

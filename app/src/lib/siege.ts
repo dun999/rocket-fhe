@@ -27,11 +27,13 @@ import {
   BaseError,
   ContractFunctionRevertedError,
   decodeEventLog,
+  parseEventLogs,
   zeroHash,
   type TransactionReceipt,
 } from "viem";
 import { SiegeGameAbi } from "../contracts/SiegeGame.abi";
-import { RocketUSDAbi } from "../contracts/RocketUSD.abi";
+import { ConfidentialUSDCAbi } from "../contracts/ConfidentialUSDC.abi";
+import { USDCAbi } from "../contracts/USDC.abi";
 import { EndReason, RULES, Status } from "../contracts/rules";
 
 export { EndReason, RULES, Status } from "../contracts/rules";
@@ -118,13 +120,17 @@ export type Truth = {
 
 export interface SiegeAddresses {
   game: Address;
+  /** The stake token: Zama's confidential USDC (ERC-7984 wrapper; a local mock of it on the dev chain). */
   token: Address;
+  /** The plain ERC-20 USDC the token wraps. */
+  usdc: Address;
 }
 
 const ZERO_ADDR = "0x0000000000000000000000000000000000000000" as Address;
 
 type GameAbi = typeof SiegeGameAbi;
-type TokenAbi = typeof RocketUSDAbi;
+type TokenAbi = typeof ConfidentialUSDCAbi;
+type UsdcAbi = typeof USDCAbi;
 type RawMatch = ContractFunctionReturnType<GameAbi, "view", "getMatch">;
 type RawShot = ContractFunctionReturnType<GameAbi, "view", "getShots">[number];
 
@@ -189,7 +195,7 @@ export function isAlreadyDone(err: unknown): boolean {
 
 /** Contract errors that are never caused by a lagging RPC backend and shouldn't be retried. */
 const PERMANENT_REVERTS = new Set([
-  "FaucetCooldown",
+  "MintTooLarge",
   "CannotJoinOwnMatch",
   "BadTier",
   "NotCreator",
@@ -262,6 +268,7 @@ type WriteOpts = {
 };
 type GameWrite = ContractFunctionName<GameAbi, "nonpayable" | "payable">;
 type TokenWrite = ContractFunctionName<TokenAbi, "nonpayable" | "payable">;
+type UsdcWrite = ContractFunctionName<UsdcAbi, "nonpayable" | "payable">;
 
 export class SiegeClient {
   readonly fhe: FheBackend;
@@ -325,9 +332,14 @@ export class SiegeClient {
     return this.send(this.addresses.game, SiegeGameAbi, functionName, args as readonly unknown[], opts);
   }
 
-  /** Send a RocketUSD transaction (typed against the generated ABI). */
+  /** Send a cUSDC transaction (typed against the generated ABI). */
   private writeToken<const F extends TokenWrite>(functionName: F, args: ContractFunctionArgs<TokenAbi, "nonpayable" | "payable", F>) {
-    return this.send(this.addresses.token, RocketUSDAbi, functionName, args as readonly unknown[]);
+    return this.send(this.addresses.token, ConfidentialUSDCAbi, functionName, args as readonly unknown[]);
+  }
+
+  /** Send a USDC (plain ERC-20) transaction. */
+  private writeUsdc<const F extends UsdcWrite>(functionName: F, args: ContractFunctionArgs<UsdcAbi, "nonpayable" | "payable", F>) {
+    return this.send(this.addresses.usdc, USDCAbi, functionName, args as readonly unknown[]);
   }
 
   /**
@@ -400,11 +412,12 @@ export class SiegeClient {
   }
 
   async isOperator(holder: Address): Promise<boolean> {
-    return this.publicClient.readContract({ address: this.addresses.token, abi: RocketUSDAbi, functionName: "isOperator", args: [holder, this.addresses.game] });
+    return this.publicClient.readContract({ address: this.addresses.token, abi: ConfidentialUSDCAbi, functionName: "isOperator", args: [holder, this.addresses.game] });
   }
 
-  async lastDrip(holder: Address): Promise<bigint> {
-    return this.publicClient.readContract({ address: this.addresses.token, abi: RocketUSDAbi, functionName: "lastDrip", args: [holder] });
+  /** Plain (public) USDC balance. */
+  async usdcBalance(holder: Address): Promise<bigint> {
+    return this.publicClient.readContract({ address: this.addresses.usdc, abi: USDCAbi, functionName: "balanceOf", args: [holder] });
   }
 
   /** The on-chain session key registered by `owner` (zero address if none). */
@@ -413,10 +426,10 @@ export class SiegeClient {
     return { key, expiry: Number(expiry) };
   }
 
-  /** Decrypted rUSD balance of the connected account (needs a decryption permit signature once). */
+  /** Decrypted cUSDC balance of the connected account (needs a decryption permit signature once). */
   async myBalance(): Promise<bigint> {
     const me = this.requireWallet().account.address;
-    const handle = await this.publicClient.readContract({ address: this.addresses.token, abi: RocketUSDAbi, functionName: "confidentialBalanceOf", args: [me] });
+    const handle = await this.publicClient.readContract({ address: this.addresses.token, abi: ConfidentialUSDCAbi, functionName: "confidentialBalanceOf", args: [me] });
     if (handle === zeroHash) return 0n;
     const out = await this.fhe.userDecrypt([{ handle, contract: this.addresses.token }]);
     return BigInt(out[handle] as bigint);
@@ -424,8 +437,62 @@ export class SiegeClient {
 
   // ───────────── wallet setup & sessions ─────────────
 
-  async faucet() {
-    return this.writeToken("faucet", []);
+  /**
+   * Get test stakes: mint USDC (Zama's Sepolia USDC_MOCK has an open mint) and shield it into
+   * cUSDC with the wrapper: mint → approve → wrap. Three wallet confirmations.
+   */
+  async shieldTestUsdc(amount = TEST_GRANT, onStep?: (step: 1 | 2 | 3) => void) {
+    const me = this.requireWallet().account.address;
+    onStep?.(1);
+    await this.writeUsdc("mint", [me, amount]);
+    const allowance = await this.publicClient.readContract({ address: this.addresses.usdc, abi: USDCAbi, functionName: "allowance", args: [me, this.addresses.token] });
+    onStep?.(2);
+    if (allowance < amount) await this.writeUsdc("approve", [this.addresses.token, amount]);
+    onStep?.(3);
+    await this.writeToken("wrap", [me, amount]);
+  }
+
+  /**
+   * Unshield the whole cUSDC balance back to plain USDC. unwrap() burns it and makes the burnt
+   * amount publicly decryptable; Zama decrypts it with KMS signatures (checked here too), and
+   * finalizeUnwrap() pays the USDC once the contract has checked them. The request id is kept in
+   * localStorage until it is paid, so an interrupted cash-out resumes with `finishCashOut`.
+   */
+  async cashOut(): Promise<{ amount: bigint; kms: KmsCheck | undefined } | null> {
+    const me = this.requireWallet().account.address;
+    const handle = await this.publicClient.readContract({ address: this.addresses.token, abi: ConfidentialUSDCAbi, functionName: "confidentialBalanceOf", args: [me] });
+    if (handle === zeroHash) return null;
+    const receipt = await this.writeToken("unwrap", [me, me, handle]);
+    const requested = parseEventLogs({ abi: ConfidentialUSDCAbi, logs: receipt.logs, eventName: "UnwrapRequested" })[0];
+    if (!requested) throw new Error("unwrap: no UnwrapRequested event");
+    const request = requested.args.unwrapRequestId;
+    webStorage()?.setItem(pendingCashOutKey(me), request);
+    return this.finishCashOut(request);
+  }
+
+  /** The caller's unwrap request that was started but not yet paid out, if any. */
+  pendingCashOut(): Hex | null {
+    const me = this.walletClient?.account.address;
+    return me ? ((webStorage()?.getItem(pendingCashOutKey(me)) ?? null) as Hex | null) : null;
+  }
+
+  /** Finalize an unwrap request: Zama's public decryption of the amount, then finalizeUnwrap(). */
+  async finishCashOut(request: Hex): Promise<{ amount: bigint; kms: KmsCheck | undefined }> {
+    const me = this.requireWallet().account.address;
+    const r = await this.fhe.publicDecrypt([request]);
+    const amount = BigInt(r.clear[request] as bigint);
+    const kms = await this.checkKms([request], r.abi, r.proof);
+    try {
+      // A dry run on an RPC node that hasn't seen the unwrap yet reverts InvalidUnwrapRequest; send() retries it.
+      await this.writeToken("finalizeUnwrap", [request, amount, r.proof]);
+    } catch (err) {
+      // No requester left means it was already paid out (say, from another tab): stop offering to resume it.
+      const requester = await this.publicClient.readContract({ address: this.addresses.token, abi: ConfidentialUSDCAbi, functionName: "unwrapRequester", args: [request] });
+      if (requester === ZERO_ADDR) webStorage()?.removeItem(pendingCashOutKey(me));
+      throw err;
+    }
+    webStorage()?.removeItem(pendingCashOutKey(me));
+    return { amount, kms };
   }
 
   /** Let the game pull the stake (ERC-7984 operator, valid 30 days). */
@@ -672,11 +739,22 @@ export function seatOf(m: MatchView, who: Address | undefined): 0 | 1 | -1 {
   return -1;
 }
 
+/** The stake token's symbol in the UI. */
+export const TOKEN = "cUSDC";
+
+/** What one "get test cUSDC" grants: 1,000 (6 decimals). */
+export const TEST_GRANT = 1_000_000_000n;
+
+const pendingCashOutKey = (who: Address) => `rocket.cashout.${who.toLowerCase()}`;
+/** localStorage in a browser; none in Node scripts. */
+const webStorage = (): Storage | undefined => (typeof localStorage === "undefined" ? undefined : localStorage);
+
 export function stakeLabel(stake: bigint): string {
-  return stake === 0n ? "Free" : `${formatRusd(stake)} rUSD`;
+  return stake === 0n ? "Free" : `${formatToken(stake)} ${TOKEN}`;
 }
 
-export function formatRusd(v: bigint): string {
+/** A 6-decimal token amount, trailing zeros trimmed. */
+export function formatToken(v: bigint): string {
   const whole = v / 1_000_000n;
   const frac = (v % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
   return frac ? `${whole}.${frac}` : whole.toString();

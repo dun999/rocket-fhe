@@ -80,3 +80,13 @@ test("a free duel between two browsers: coin flip, alternating turns, verified r
   await Promise.all([playUntilOver(host, [20_000, 70_000, 40_000]), playUntilOver(guest, [35_000, 55_000, 25_000])]);
   for (const p of [host, guest]) await expectVerified(p);
 });
+
+test("stakes are Zama's confidential USDC: shield test USDC, then cash out with a KMS-checked decryption", async ({ page }) => {
+  await openAs(page, 7);
+  await page.getByRole("button", { name: "+1K cUSDC" }).click();
+  // mint → approve → wrap; a dev wallet decrypts its balance as soon as it changes
+  await expect(page.getByRole("button", { name: /^● ?1000 cUSDC$/ })).toBeVisible({ timeout: 60_000 });
+  await page.getByRole("button", { name: "→ USDC" }).click();
+  await expect(page.getByText(/Cashed out 1000 USDC to your wallet · \d+ of \d+ KMS nodes signed ✓/)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("button", { name: /^● ?0 cUSDC$/ })).toBeVisible();
+});
