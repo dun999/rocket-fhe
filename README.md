@@ -8,6 +8,8 @@ It runs on [Zama's FHEVM](https://docs.zama.ai/protocol). FHE (fully homomorphic
 
 Built for the **Zama Developer Program, Mainnet Season 5: Confidential Gaming**. The contract keeps the project's working name, `SiegeGame`.
 
+> **Disclaimer:** This project is not audited, endorsed or operated by Zama. Use at your own risk.
+
 - [Introduction](#introduction)
 - [The problem, and why it must be sealed](#the-problem-and-why-it-must-be-sealed)
 - [How it works](#how-it-works)
